@@ -1162,6 +1162,7 @@
 // «➕» yeni başlıq+mətn cütü əlavə edir (istədiyin qədər), «🗑» silir (təsdiq soruşur). Yazdıqca avtomatik yadda qalır (localStorage `kb_v1`, bu telefonda).
 // 2026-11-21 (2): hər başlığın altında «＋ Başqa sual əlavə et»: eyni mətnə bir neçə sual bağlanır (məs. «Səni kim hazırlayıb?», «Səni kim yaradıb?», «Sənin qurucun kimdir?»). Bunlardan hər hansı biri deyiləndə robot eyni mətndən cavab verir. Söz kökü uyğunluğu genişləndi (hazırlayıb ~ hazırladı).
 // 2026-11-21 (3): kartın başlığında «🔒 Aç və yaz» / «✅ Bağla» düyməsi. Standart: BAĞLI (solğun, xanalar `disabled`, `pointer-events:none`), ekranı sürüşdürəndə təsadüfən mətnə girmir. Bağlı olanda da robot mətnləri oxuyur (uyğunluq/cavab kodu dəyişməyib). Hər açılışda bağlı başlayır.
+// 2026-11-21 (4): tanıma gücləndirildi: (1) söz səsə görə müqayisə olunur (Fuad~Fuat, Muxtar~Mukhtar, Nəzərov~Nazarov, saitlər və oxşar samitlər nəzərə alınmır), 1 hərf səhvinə dözür; (2) 3+ sözlü başlıqda sözlərin 60%-i kifayətdir; söz sırası vacib deyil; (3) başlıqla uyğun gəlməyəndə, ortaq mənalı sözü olan mətnlər arasından Gemini cavab verən qeydi seçir (ayrıca qısa sorğu).
 // Uyğunluq: başlıqdakı (və ya başqa sualdakı) mənalı sözlərin HAMISI deyilən cümlədə olmalıdır (şəkilçi fərqi nəzərə alınmır: Babayev ~ Babayevi). Cavab: Gemini mətnə baxıb sualı qısa cavablayır (yalnız mətnə əsasən); alınmasa mətnin əvvəlini oxuyur.
 // Qıfıllı koda toxunulmayıb: Gemini marşrutlaşdırıcısının (TASK:ROUTER) cavabı yoldan keçəndə niyyət «ask» edilir və «answer»-ə cavab yazılır (hava/yer qutusu kimi). Bu qutu ən sonda qurulur: başlıq uyğun gələndə digər yönləndirmələrdən üstündür (stop/hərəkət/otaq skanı/«look» istisna).
 (function () {
@@ -1173,13 +1174,28 @@
   var MOVE = /\b(get|gel|gelin|yaxinlas|yaxinlasin|don|dondur|tap|axtar|cix|irele|geri|arxaya|saga|sola|stop)\b/;
   function toks(t) { return asc(t).split(' ').filter(function (w) { return w && !STOP.test(w); }); }
   function same(a, b) { if (a === b) return true; if (a.length < 4 || b.length < 4) return false; if (a.indexOf(b) === 0 || b.indexOf(a) === 0) return true; var k = 0; while (k < a.length && k < b.length && a.charAt(k) === b.charAt(k)) k++; return k >= 5; }
-  function titleScore(t, ht) {
-    var tt = toks(t); if (!tt.length) return 0; var score = 0;
-    for (var i = 0; i < tt.length; i++) { var ok = ht.some(function (h) { return same(h, tt[i]); }); if (!ok) return 0; score += tt[i].length; }
-    return score;
+  // səs skeleti: saitlər atılır, oxşar samitlər birləşir (Fuad~Fuat, Muxtar~Mukhtar, Nəzərov~Nazarov, Babayev~Babayef)
+  var CM = { x: 'h', q: 'k', g: 'k', v: 'f', w: 'f', b: 'p', d: 't', z: 's', c: 'j' };
+  function sk(w) { w = asc(w).replace(/kh/g, 'h'); var o = ''; for (var i = 0; i < w.length; i++) { var c = w.charAt(i); if ('aeiouy'.indexOf(c) >= 0) continue; c = CM[c] || c; if (o.charAt(o.length - 1) !== c) o += c; } return o; }
+  function lev(a, b) { var m = a.length, n = b.length, d = [], i, j; for (i = 0; i <= m; i++) { d[i] = [i]; } for (j = 1; j <= n; j++) d[0][j] = j; for (i = 1; i <= m; i++) for (j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1)); return d[m][n]; }
+  function tokMatch(a, b) {                       // 0 = uyğun deyil, >0 = uyğundur
+    if (same(a, b)) return 2;
+    if (a.length >= 5 && b.length >= 5 && lev(a, b) <= (Math.max(a.length, b.length) >= 8 ? 2 : 1)) return 1.5;
+    var x = sk(a), y = sk(b);
+    if (x.length >= 2 && y.length >= 2 && x === y && a.length >= 3 && b.length >= 3) return 1;
+    if (x.length >= 3 && y.length >= 3 && (x.indexOf(y) === 0 || y.indexOf(x) === 0)) return 1;
+    if (x.length >= 4 && y.length >= 4 && lev(x, y) <= 1) return 1;
+    return 0;
+  }
+  function titleScore(t, ht) {                    // başlıq (və ya başqa sual) deyilən cümləyə nə qədər uyğundur
+    var tt = toks(t), n = tt.length; if (!n) return 0;
+    var hit = 0, score = 0;
+    for (var i = 0; i < n; i++) { var best = 0; for (var k = 0; k < ht.length; k++) { var m = tokMatch(ht[k], tt[i]); if (m > best) best = m; } if (best) { hit++; score += best * Math.max(tt[i].length, 3); } }
+    var need = n <= 2 ? n : Math.ceil(n * 0.6);   // 1-2 sözlü başlıqda hamısı, daha uzunda ən azı 60%
+    return hit >= need ? score : 0;
   }
   function match(heard) {
-    var ht = asc(heard).split(' ').filter(Boolean), best = null;
+    var ht = toks(heard), best = null;
     data.forEach(function (e) {
       if (!e || !e.x || !String(e.x).trim()) return;
       var sc = 0, ts = [e.t].concat(Array.isArray(e.a) ? e.a : []);
@@ -1187,6 +1203,19 @@
       if (sc && (!best || sc > best.s)) best = { e: e, s: sc };
     });
     return best ? best.e : null;
+  }
+  // başlıqla dəqiq uyğunlaşmayanda: ən azı 1 mənalı söz ortaq olan mətnlər (Gemini onlardan hansının cavab verdiyini seçir)
+  function candidates(heard) {
+    var ht = toks(heard).filter(function (w) { return w.length >= 4; }), out = [];
+    if (!ht.length) return out;
+    data.forEach(function (e) {
+      if (!e || !e.x || !String(e.x).trim()) return;
+      var bag = toks([e.t].concat(Array.isArray(e.a) ? e.a : []).join(' ') + ' ' + String(e.x).slice(0, 1500)), c = 0;
+      ht.forEach(function (h) { if (bag.some(function (w) { return tokMatch(h, w) > 0; })) c++; });
+      if (c) out.push({ e: e, c: c });
+    });
+    out.sort(function (a, b) { return b.c - a.c; });
+    return out.slice(0, 5).map(function (o) { return o.e; });
   }
   window.__kbMatch = function (h, d) { if (d) data = d; return match(h); };
   /* ---------- ekran ---------- */
@@ -1253,6 +1282,19 @@
   var of = window.fetch; if (!of) return;
   function userText(body) { try { var j = JSON.parse(body), tx = j.contents[0].parts[0].text, m = /User said: ("(?:[^"\\]|\\.)*")\s*$/.exec(tx); return m ? JSON.parse(m[1]) : ''; } catch (e) { return ''; } }
   function parseJ(t) { t = String(t || '').replace(/```json|```/gi, '').trim(); try { return JSON.parse(t); } catch (e) {} var a = t.indexOf('{'), b = t.lastIndexOf('}'); if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch (e2) {} } return null; }
+  async function pickNote(url, reqBody, heard, cands) {
+    try {
+      var rb = JSON.parse(reqBody), gc = { temperature: 0, maxOutputTokens: 20 };
+      if (rb.generationConfig && rb.generationConfig.thinkingConfig) gc.thinkingConfig = rb.generationConfig.thinkingConfig;
+      var lines = cands.map(function (e, i) { var al = (Array.isArray(e.a) ? e.a : []).filter(Boolean).join(' / '); return (i + 1) + ') ' + (e.t || '') + (al ? ' / ' + al : '') + ' | ' + String(e.x).replace(/\s+/g, ' ').slice(0, 160); });
+      var prompt = 'Aşağıda istifadəçinin mətn bazasındakı qeydlər var (başlıq / başqa suallar | mətnin əvvəli). İstifadəçinin sualı hansı qeydin mətni ilə cavablandırıla bilər? Səs tanıma səhv edə bilər: adlar və sözlər fərqli yazıla, söz sırası dəyişə bilər. Sual bu qeydlərə aid deyilsə 0 yaz. YALNIZ bir rəqəm yaz.\n' + lines.join('\n') + '\nSual: "' + String(heard).replace(/"/g, "'") + '"';
+      var ac = (typeof AbortController !== 'undefined') ? new AbortController() : null, tm = setTimeout(function () { try { if (ac) ac.abort(); } catch (x) {} }, 7000);
+      var r = await of(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: gc }), signal: ac ? ac.signal : undefined });
+      clearTimeout(tm); if (!r.ok) return null;
+      var j = await r.json(), out = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map(function (p) { return p.text || ''; }).join(''), m = /\d+/.exec(out), n = m ? parseInt(m[0], 10) : 0;
+      return n >= 1 && n <= cands.length ? cands[n - 1] : null;
+    } catch (x) { return null; }
+  }
   async function answerFrom(url, reqBody, heard, e) {
     var text = String(e.x).trim().slice(0, 12000), fb = text.length > 500 ? text.slice(0, 500).replace(/\s+\S*$/, '') + '...' : text;
     try {
@@ -1272,7 +1314,7 @@
     try { if (String(url).indexOf('generativelanguage.googleapis.com') < 0 || !init || typeof init.body !== 'string' || init.body.indexOf('TASK:ROUTER') < 0) return p; heard = userText(init.body); } catch (e) { return p; }
     if (!heard || MOVE.test(asc(heard))) return p;
     data = load().length ? load() : data;
-    var ent = match(heard); if (!ent) return p;
+    var ent = match(heard), cands = ent ? null : candidates(heard); if (!ent && !cands.length) return p;
     return p.then(function (resp) {
       if (!resp || !resp.ok) return resp;
       return resp.clone().json().then(async function (j) {
@@ -1280,6 +1322,7 @@
         if (!r) return resp;
         var it = String(r.intent || 'none');
         if (it === 'stop' || it === 'drive' || it === 'scan' || it === 'long' || it === 'approach') return resp;      // «look» istisna deyil: «bax gör Fuad Babayev kimdir» kameraya yox, mətnə getməlidir
+        if (!ent) { if (it === 'look') return resp; ent = await pickNote(String(url), init.body, heard, cands); if (!ent) return resp; }      // başlıqla dəqiq uyğun gəlməyib: Gemini seçir
         var ans = await answerFrom(String(url), init.body, heard, ent); if (!ans) return resp;
         r.intent = 'ask'; r.answer = ans; r.steps = null; r.goal = null; r.drive = null; r.target = null; r.target_en = null; r.question = null;
         j.candidates[0].content.parts = [{ text: JSON.stringify(r) }];
