@@ -1164,6 +1164,8 @@
 // 2026-11-21 (3): kartın başlığında «🔒 Aç və yaz» / «✅ Bağla» düyməsi. Standart: BAĞLI (solğun, xanalar `disabled`, `pointer-events:none`), ekranı sürüşdürəndə təsadüfən mətnə girmir. Bağlı olanda da robot mətnləri oxuyur (uyğunluq/cavab kodu dəyişməyib). Hər açılışda bağlı başlayır.
 // 2026-11-21 (4): tanıma gücləndirildi: (1) söz səsə görə müqayisə olunur (Fuad~Fuat, Muxtar~Mukhtar, Nəzərov~Nazarov, saitlər və oxşar samitlər nəzərə alınmır), 1 hərf səhvinə dözür; (2) 3+ sözlü başlıqda sözlərin 60%-i kifayətdir; söz sırası vacib deyil; (3) başlıqla uyğun gəlməyəndə, ortaq mənalı sözü olan mətnlər arasından Gemini cavab verən qeydi seçir (ayrıca qısa sorğu).
 // 2026-11-21 (5): «50 dəfədən 1 dəfə tanıyır» problemi: səbəb uyğunluq yox, səs→yazı mərhələsi idi: ad/soyadda Gemini-nin «əminlik» dəyəri aşağı çıxanda qıfıllı kod suala baxmadan «tam eşitmədim, təkrar de» deyirdi. İndi (1) yazıya çevirmə sorğusuna mətn bazasındakı sözlər əlavə olunur, (2) cümlə bazaya uyğundursa əminlik artırılır, (3) router cavabı boş/yanlış gəlsə də uyğun mətndən cavab verilir.
+// 2026-11-21 (6): ekran şəkli: robot başlığı TAPIRDI, amma mətn «Düz tapib» kimi qısa test sözü olanda Gemini «Bu barədə mətndə məlumat yoxdur» deyirdi. İndi: mətn ≤350 hərfdirsə olduğu kimi oxunur; uzundursa Gemini qısa cavab verir, «məlumat yoxdur» desə mətnin əvvəli oxunur.
+// 2026-11-21 (7): istifadəçi tələbi: nə qədər yazılıbsa robot onu OLDUĞU KİMİ oxusun (qısa da, uzun da). Gemini artıq mətni «cavaba çevirmir» (`READ_AS_WRITTEN = true`). Məhdudiyyət qıfıllı `speak()`-dədir: bir danışıq ən çox 4 dəqiqə (təxminən 3000-3500 hərf) davam edir.
 // Uyğunluq: başlıqdakı (və ya başqa sualdakı) mənalı sözlərin HAMISI deyilən cümlədə olmalıdır (şəkilçi fərqi nəzərə alınmır: Babayev ~ Babayevi). Cavab: Gemini mətnə baxıb sualı qısa cavablayır (yalnız mətnə əsasən); alınmasa mətnin əvvəlini oxuyur.
 // Qıfıllı koda toxunulmayıb: Gemini marşrutlaşdırıcısının (TASK:ROUTER) cavabı yoldan keçəndə niyyət «ask» edilir və «answer»-ə cavab yazılır (hava/yer qutusu kimi). Bu qutu ən sonda qurulur: başlıq uyğun gələndə digər yönləndirmələrdən üstündür (stop/hərəkət/otaq skanı/«look» istisna).
 (function () {
@@ -1296,8 +1298,10 @@
       return n >= 1 && n <= cands.length ? cands[n - 1] : null;
     } catch (x) { return null; }
   }
+  var READ_AS_WRITTEN = true;      // true: robot yazılan mətni olduğu kimi oxuyur. false: uzun mətndə Gemini qısa cavab verir
   async function answerFrom(url, reqBody, heard, e) {
     var text = String(e.x).trim().slice(0, 12000), fb = text.length > 500 ? text.slice(0, 500).replace(/\s+\S*$/, '') + '...' : text;
+    if (READ_AS_WRITTEN || text.length <= 350) return text.replace(/[ \t]+/g, ' ').trim();   // sual başlığa uyğun gəlib: yazılan mətn OLDUĞU KİMİ oxunur (qısa da, uzun da)
     try {
       var rb = JSON.parse(reqBody), gc = { temperature: 0.2, maxOutputTokens: 500 };
       if (rb.generationConfig && rb.generationConfig.thinkingConfig) gc.thinkingConfig = rb.generationConfig.thinkingConfig;
@@ -1307,7 +1311,7 @@
       clearTimeout(tm);
       if (!r.ok) return fb;
       var j = await r.json(), out = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map(function (p) { return p.text || ''; }).join('').replace(/[*#_`]+/g, '').trim();
-      return out || fb;
+      return (!out || /m[əe]lumat yoxdur/i.test(out)) ? fb : out;                  // «məlumat yoxdur» cavabı qəbul edilmir: sual başlığa uyğundur, mətnin özü oxunur
     } catch (x) { return fb; }
   }
   window.fetch = function (url, init) {
