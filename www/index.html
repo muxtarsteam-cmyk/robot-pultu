@@ -1163,6 +1163,7 @@
 // 2026-11-21 (2): hər başlığın altında «＋ Başqa sual əlavə et»: eyni mətnə bir neçə sual bağlanır (məs. «Səni kim hazırlayıb?», «Səni kim yaradıb?», «Sənin qurucun kimdir?»). Bunlardan hər hansı biri deyiləndə robot eyni mətndən cavab verir. Söz kökü uyğunluğu genişləndi (hazırlayıb ~ hazırladı).
 // 2026-11-21 (3): kartın başlığında «🔒 Aç və yaz» / «✅ Bağla» düyməsi. Standart: BAĞLI (solğun, xanalar `disabled`, `pointer-events:none`), ekranı sürüşdürəndə təsadüfən mətnə girmir. Bağlı olanda da robot mətnləri oxuyur (uyğunluq/cavab kodu dəyişməyib). Hər açılışda bağlı başlayır.
 // 2026-11-21 (4): tanıma gücləndirildi: (1) söz səsə görə müqayisə olunur (Fuad~Fuat, Muxtar~Mukhtar, Nəzərov~Nazarov, saitlər və oxşar samitlər nəzərə alınmır), 1 hərf səhvinə dözür; (2) 3+ sözlü başlıqda sözlərin 60%-i kifayətdir; söz sırası vacib deyil; (3) başlıqla uyğun gəlməyəndə, ortaq mənalı sözü olan mətnlər arasından Gemini cavab verən qeydi seçir (ayrıca qısa sorğu).
+// 2026-11-21 (5): «50 dəfədən 1 dəfə tanıyır» problemi: səbəb uyğunluq yox, səs→yazı mərhələsi idi: ad/soyadda Gemini-nin «əminlik» dəyəri aşağı çıxanda qıfıllı kod suala baxmadan «tam eşitmədim, təkrar de» deyirdi. İndi (1) yazıya çevirmə sorğusuna mətn bazasındakı sözlər əlavə olunur, (2) cümlə bazaya uyğundursa əminlik artırılır, (3) router cavabı boş/yanlış gəlsə də uyğun mətndən cavab verilir.
 // Uyğunluq: başlıqdakı (və ya başqa sualdakı) mənalı sözlərin HAMISI deyilən cümlədə olmalıdır (şəkilçi fərqi nəzərə alınmır: Babayev ~ Babayevi). Cavab: Gemini mətnə baxıb sualı qısa cavablayır (yalnız mətnə əsasən); alınmasa mətnin əvvəlini oxuyur.
 // Qıfıllı koda toxunulmayıb: Gemini marşrutlaşdırıcısının (TASK:ROUTER) cavabı yoldan keçəndə niyyət «ask» edilir və «answer»-ə cavab yazılır (hava/yer qutusu kimi). Bu qutu ən sonda qurulur: başlıq uyğun gələndə digər yönləndirmələrdən üstündür (stop/hərəkət/otaq skanı/«look» istisna).
 (function () {
@@ -1319,13 +1320,50 @@
       if (!resp || !resp.ok) return resp;
       return resp.clone().json().then(async function (j) {
         var txt = j.candidates[0].content.parts.map(function (x) { return x.text || ''; }).join('').trim(), r = parseJ(txt);
-        if (!r) return resp;
+        if (!r) r = {};
         var it = String(r.intent || 'none');
         if (it === 'stop' || it === 'drive' || it === 'scan' || it === 'long' || it === 'approach') return resp;      // «look» istisna deyil: «bax gör Fuad Babayev kimdir» kameraya yox, mətnə getməlidir
         if (!ent) { if (it === 'look') return resp; ent = await pickNote(String(url), init.body, heard, cands); if (!ent) return resp; }      // başlıqla dəqiq uyğun gəlməyib: Gemini seçir
         var ans = await answerFrom(String(url), init.body, heard, ent); if (!ans) return resp;
         r.intent = 'ask'; r.answer = ans; r.steps = null; r.goal = null; r.drive = null; r.target = null; r.target_en = null; r.question = null;
         j.candidates[0].content.parts = [{ text: JSON.stringify(r) }];
+        return new Response(JSON.stringify(j), { status: resp.status, statusText: resp.statusText, headers: { 'Content-Type': 'application/json' } });
+      }).catch(function () { return resp; });
+    });
+  };
+
+  /* ---------- səs → yazı mərhələsi: ad/soyad səhv eşidilməsin, «əmin deyil» deyib atılmasın ---------- */
+  // Səbəb: qıfıllı kod Gemini-nin yazıya çevirmədəki «confidence» dəyəri 0.5-dən aşağıdırsa («Fuad Babayev» kimi adlarda tez-tez olur) suala baxmadan «tam eşitmədim, təkrar de» deyirdi. Burada: (1) yazıya çevirmə sorğusuna mətn bazasındakı sözlər «bu sözlər deyilə bilər» kimi əlavə olunur; (2) yazıya çevrilmiş cümlə mətn bazasına uyğundursa əminlik 0.9, qismən uyğundursa 0.55 edilir.
+  function vocabHint() {
+    var seen = {}, out = [];
+    data.forEach(function (e) {
+      if (!e) return;
+      [e.t].concat(Array.isArray(e.a) ? e.a : []).forEach(function (t) {
+        String(t || '').split(/[\s?.,!;:]+/).forEach(function (w) { var k = asc(w); if (w.length >= 3 && k && !STOP.test(k) && !seen[k] && out.length < 40) { seen[k] = 1; out.push(w); } });
+      });
+    });
+    return out.length ? '- Names and words from the user\'s notes that may be spoken (if a spoken word sounds similar, write it EXACTLY like this): ' + out.join(', ') + '.\n' : '';
+  }
+  var of2 = window.fetch;
+  window.fetch = function (url, init) {
+    var isT = false;
+    try { isT = String(url).indexOf('generativelanguage.googleapis.com') >= 0 && init && typeof init.body === 'string' && init.body.indexOf('TASK:TRANSCRIBE') >= 0; } catch (e) {}
+    if (!isT) return of2.apply(this, arguments);
+    var args = arguments;
+    try {
+      data = load().length ? load() : data;
+      var hint = vocabHint();
+      if (hint) { var jb = JSON.parse(init.body), tx = jb.contents[0].parts[0].text; if (tx.indexOf('Reply ONLY JSON') >= 0) { jb.contents[0].parts[0].text = tx.replace('Reply ONLY JSON', hint + 'Reply ONLY JSON'); var i2 = {}; for (var k in init) i2[k] = init[k]; i2.body = JSON.stringify(jb); args = [url, i2]; } }
+    } catch (e) { args = arguments; }
+    return of2.apply(this, args).then(function (resp) {
+      if (!resp || !resp.ok) return resp;
+      return resp.clone().json().then(function (j) {
+        var txt = j.candidates[0].content.parts.map(function (x) { return x.text || ''; }).join('').trim(), r = parseJ(txt);
+        if (!r || !r.text) return resp;
+        var heardT = String(r.text); if (MOVE.test(asc(heardT))) return resp;
+        var cf = parseFloat(r.confidence), boost = match(heardT) ? 0.9 : (candidates(heardT).length ? 0.55 : 0);
+        if (!boost || (!isNaN(cf) && cf >= boost)) return resp;
+        r.confidence = boost; j.candidates[0].content.parts = [{ text: JSON.stringify(r) }];
         return new Response(JSON.stringify(j), { status: resp.status, statusText: resp.statusText, headers: { 'Content-Type': 'application/json' } });
       }).catch(function () { return resp; });
     });
