@@ -1192,12 +1192,40 @@
   function idbOpen(cb) { try { var r = indexedDB.open('kb_store', 1); r.onupgradeneeded = function () { try { r.result.createObjectStore('k'); } catch (e) {} }; r.onsuccess = function () { cb(r.result); }; r.onerror = function () { cb(null); }; } catch (e) { cb(null); } }
   function idbPut(s) { idbOpen(function (db) { if (!db) return; try { var tx = db.transaction('k', 'readwrite'); tx.objectStore('k').put(s, 'kb'); tx.oncomplete = function () { try { db.close(); } catch (e) {} }; } catch (e) {} }); }
   function idbGet(cb) { idbOpen(function (db) { if (!db) return cb(null); try { var q = db.transaction('k', 'readonly').objectStore('k').get('kb'); q.onsuccess = function () { try { db.close(); } catch (e) {} cb(q.result || null); }; q.onerror = function () { cb(null); }; } catch (e) { cb(null); } }); }
-  function showSaved(ok, n) { if (!stat) return; var d = new Date(), p = function (x) { return (x < 10 ? '0' : '') + x; }; stat.style.color = ok ? 'var(--ok)' : 'var(--bad)'; stat.textContent = ok ? '💾 Yadda saxlanıldı ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) + ' (' + n + ' simvol)' : '⚠ Yadda saxlamaq alınmadı (telefon yaddaşı). Mətni kopyalayıb başqa yerdə saxlayın'; }
+  var dirty = false;
+  function showSaved(ok, n) {                                // avtomatik yazı: təsdiq deyil, yalnız «Yadda saxla» düyməsi təsdiq edir
+    if (!stat) return; stat.style.color = ok ? 'var(--warn)' : 'var(--bad)';
+    stat.textContent = ok ? '✏ Dəyişiklik var (' + n + ' simvol). Təsdiq üçün «💾 Yadda saxla» düyməsinə bas' : '⚠ Telefon yaddaşa yazmır! «💾 Yadda saxla» düyməsinə bas və nəticəyə bax';
+  }
   function save() {
-    var s = JSON.stringify(data), ok = false;
+    dirty = true; var s = JSON.stringify(data), ok = false;
     try { localStorage.setItem(KEY, s); localStorage.setItem(BAK, s); ok = localStorage.getItem(KEY) === s; } catch (e) { ok = false; }
     showSaved(ok, s.length);
     clearTimeout(idbT); idbT = setTimeout(function () { idbPut(JSON.stringify(data)); }, 400);
+  }
+  // Cordova fayl plagini varsa: real fayl (`kb_backup.json`, proqramın şəxsi qovluğunda). Yoxdursa bu yer atlanır.
+  function fileOk() { return !!(window.cordova && window.cordova.file && window.resolveLocalFileSystemURL); }
+  function filePut(str, cb) {
+    if (!fileOk()) return cb(null); var done = false; function fin(v) { if (!done) { done = true; cb(v); } } setTimeout(function () { fin(false); }, 4000);
+    try { resolveLocalFileSystemURL(cordova.file.dataDirectory, function (dir) { dir.getFile('kb_backup.json', { create: true }, function (fe) { fe.createWriter(function (w) { w.onerror = function () { fin(false); }; w.onwriteend = function () { w.onwriteend = function () { fin(true); }; w.write(new Blob([str], { type: 'text/plain' })); }; w.truncate(0); }, function () { fin(false); }); }, function () { fin(false); }); }, function () { fin(false); }); } catch (e) { fin(false); }
+  }
+  function fileGet(cb) {
+    if (!fileOk()) return cb(null); var done = false; function fin(v) { if (!done) { done = true; cb(v); } } setTimeout(function () { fin(null); }, 4000);
+    try { resolveLocalFileSystemURL(cordova.file.dataDirectory + 'kb_backup.json', function (fe) { fe.file(function (f) { var r = new FileReader(); r.onload = function () { fin(String(r.result || '')); }; r.onerror = function () { fin(null); }; r.readAsText(f); }, function () { fin(null); }); }, function () { fin(null); }); } catch (e) { fin(null); }
+  }
+  function idbPutV(str, cb) {
+    var done = false; function fin(v) { if (!done) { done = true; cb(v); } } setTimeout(function () { fin(false); }, 4000);
+    idbOpen(function (db) { if (!db) return fin(false); try { var tx = db.transaction('k', 'readwrite'); tx.objectStore('k').put(str, 'kb'); tx.oncomplete = function () { try { db.close(); } catch (e) {} fin(true); }; tx.onerror = tx.onabort = function () { fin(false); }; } catch (e) { fin(false); } });
+  }
+  function fullSave() {                                       // «💾 Yadda saxla»: hər yerə yazır, geri oxuyub yoxlayır, nəticəni göstərir
+    var str = JSON.stringify(data), r = { ls: false, idb: false, file: null }, left = 2;
+    try { localStorage.setItem(KEY, str); localStorage.setItem(BAK, str); r.ls = localStorage.getItem(KEY) === str && localStorage.getItem(BAK) === str; } catch (e) { r.ls = false; }
+    function fin() {
+      if (--left > 0) return; var d = new Date(), p = function (x) { return (x < 10 ? '0' : '') + x; }, ok = r.ls || r.idb || r.file;
+      if (ok) dirty = false;
+      if (stat) { stat.style.color = ok ? 'var(--ok)' : 'var(--bad)'; stat.textContent = (ok ? '✅ Yadda saxlandı ' : '❌ SAXLANMADI ') + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) + ' · ' + str.length + ' simvol · localStorage ' + (r.ls ? '✓' : '✗') + ' · IndexedDB ' + (r.idb ? '✓' : '✗') + ' · fayl ' + (r.file === null ? '(plagin yoxdur)' : r.file ? '✓' : '✗'); }
+    }
+    idbPutV(str, function (v) { r.idb = v; fin(); }); filePut(str, function (v) { r.file = v; fin(); });
   }
   function flushNow() { try { var s = JSON.stringify(data); if (hasText(data) || !hasText(parseArr(localStorage.getItem(KEY)))) { localStorage.setItem(KEY, s); localStorage.setItem(BAK, s); } clearTimeout(idbT); if (hasText(data)) idbPut(s); } catch (e) {} }
   document.addEventListener('visibilitychange', function () { if (document.hidden) flushNow(); });
@@ -1297,15 +1325,22 @@
     var head = mk('div', 'display:flex;align-items:center;justify-content:space-between;gap:8px');
     head.appendChild(mk('b', 'font-size:13px', '📚 Mətn bazası: başlıq və mətn'));
     tog = mk('button', 'flex:0 0 auto;padding:4px 10px;font-size:12px', '🔒 Aç və yaz'); tog.type = 'button';
-    tog.addEventListener('click', function () { editing = !editing; applyLock(); });
+    tog.addEventListener('click', function () { var was = editing; editing = !editing; applyLock(); if (was && dirty) fullSave(); });
     head.appendChild(tog); card.appendChild(head);
     stat = mk('div', 'font-size:11px;margin-top:4px;color:var(--muted)', '💾 Mətnlər telefonda 3 yerdə saxlanır'); card.appendChild(stat);
     card.appendChild(mk('div', 'font-size:11px;color:var(--muted);margin-top:4px', 'Yazmaq üçün «🔒 Aç və yaz» düyməsinə bas, bitəndə «✅ Bağla». Bağlı olanda solğundur, toxunuşa cavab vermir (ekranı sürüşdürəndə təsadüfən girmir), amma robot yenə də bu mətnlərdən cavab verir. Suallar xanasına sualları # ilə dalbadal yaz.'));
     list = mk('div', ''); card.appendChild(list);
+    var sv = mk('button', 'width:100%;margin-top:10px;padding:12px;font-size:15px;font-weight:700;background:var(--ok);color:#052e16', '💾 Yadda saxla'); sv.type = 'button'; sv.addEventListener('click', fullSave); card.appendChild(sv);
     add = mk('button', 'width:100%;margin-top:10px', '➕ Yeni suallar və mətn'); add.type = 'button'; add.className = 'primary';
     add.addEventListener('click', function () { data.push({ h: '', x: '' }); save(); render(); var inp = list.querySelectorAll('textarea'); if (inp.length) { try { inp[inp.length - 1].focus(); } catch (e) {} } });
     card.appendChild(add);
     anchor.parentNode.insertBefore(card, anchor.nextSibling); render();
+    var ln = 1; try { ln = (+localStorage.getItem('kb_launch_n') || 0) + 1; localStorage.setItem('kb_launch_n', String(ln)); } catch (e) {}
+    var boot = mk('div', 'font-size:11px;color:var(--muted);margin-top:3px'); card.insertBefore(boot, stat.nextSibling);
+    function bootTxt(src) { var nm = '?', ky = '?'; try { nm = localStorage.getItem('robot_name_v37') ? 'bəli' : 'xeyr'; ky = localStorage.getItem('gemini_key') ? 'bəli' : 'xeyr'; } catch (e) {} boot.textContent = 'ℹ Açılış №' + ln + ' · mətn bazası: ' + (hasText(data) ? data.length + ' qeyd (mənbə: ' + src + ')' : 'BOŞDUR') + ' · robot adı yaddaşda: ' + nm + ' · açar yaddaşda: ' + ky; }
+    var srcName = hasText(parseArr(localStorage.getItem(KEY))) ? 'localStorage' : hasText(parseArr(localStorage.getItem(BAK))) ? 'ehtiyat nüsxə' : '—'; bootTxt(srcName);
+    function restoreFrom(str, name) { try { var a = JSON.parse(str || '[]'); if (Array.isArray(a) && hasText(a) && !hasText(data)) { data = a; migrate(); render(); try { localStorage.setItem(KEY, JSON.stringify(data)); localStorage.setItem(BAK, JSON.stringify(data)); } catch (e) {} bootTxt(name + ' (bərpa olundu)'); return true; } } catch (e) {} return false; }
+    fileGet(function (str) { if (str) restoreFrom(str, 'fayl'); });
     idbGet(function (str) {                                   // əsas yer boşdursa IndexedDB ehtiyatından bərpa
       try { var a = JSON.parse(str || '[]'); if (Array.isArray(a) && hasText(a) && !hasText(data)) { data = a; migrate(); render(); try { localStorage.setItem(KEY, JSON.stringify(data)); localStorage.setItem(BAK, JSON.stringify(data)); } catch (e) {} if (stat) { stat.style.color = 'var(--ok)'; stat.textContent = '💾 Mətnlər ehtiyat yaddaşdan bərpa olundu'; } } } catch (e) {}
     });
