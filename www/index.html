@@ -746,6 +746,13 @@
       if (now - lastPart > 380) { lastPart = now; spawn(Math.random() < .5 ? '\u266A' : '\u266B', '#2a8fe0'); }
     } else if (em === 'surprise') {
       o.bL = o.bR = -28; o.open = .8; o.mw = .6; o.irisS = .88; o.perk = 1; o.pitch = -5; o.lookX = 0; o.lookY = 0;
+    } else if (em === 'angry') {      // 2026-12-02 (icazə ilə əlavə): əsəbləş — qaşlar içəri-aşağı, yuxarı qapaqlar basıq, kiçik titrəmə, 💢
+      o.tL = o.tR = -20; o.bL = o.bR = 5; o.lidTop = .34; o.open = .12; o.sag = -16; o.mw = .9; o.lookX = 0; o.lookY = .1; o.irisS = .94; o.pitch = 3; o.perk = 0;
+      o.hx += 2.2 * Math.sin(ts * 34); o.roll += 1.2 * Math.sin(ts * 29);
+      if (now - lastPart > 520) { lastPart = now; spawn('\uD83D\uDCA2', '#e03a2a', true); }
+    } else if (em === 'sleep') {      // 2026-12-02 (icazə ilə əlavə): gözlər TAM yumulu (yat / gözləri yum), z-z-z
+      o.lidTop = 1; o.open = .08; o.sag = 3; o.bL = o.bR = 6; o.pitch = 5; o.lookX = 0; o.lookY = 0; o.perk = 0; o.hy += 5 + 2 * Math.sin(ts * 1.4);
+      if (now - lastPart > 1100) { lastPart = now; spawn(Math.random() < .5 ? 'z' : 'Z', '#4f7fe0', true); }
     } else if (em === 'sleepy') {
       o.lidTop = .75; o.open = .25; o.sag = 6; o.bL = o.bR = 8; o.pitch = 5; o.lookY = .3;
     } else if (asleep && !F.talk && !F.mission && now >= hearUntil) {
@@ -1479,6 +1486,250 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
 // ╚══ ⚪ AYARLAR SONU ══ 🔒 SON [Qıfıllanmış kod]
+// #endregion
+</script>
+<script>
+// #region ⚪ AYARLAR · «Cavabı səslə oxu» işarəsi (quş) hər açılışda qoyulur
+// ╔══════════════════════════════════════════════════════════════════
+// ║ ⚪ AYARLAR · «Cavabı səslə oxu» işarəsi (quş) hər açılışda qoyulur
+// ║ 🔒 QIFILLI [Qıfıllanmış kod]: bu hissəyə toxunma. Dəyişmək lazımdırsa əvvəlcə istifadəçidən icazə al.
+// ╟──────────────────────────────────────────────────────────────────
+// 2026-12-01: istifadəçi tələbi: «Cavabı səslə oxu» xanasında quş işarəsi HƏR ZAMAN olsun. Proqram hər açılanda `sy_speak`='1' yazılır (qıfıllı kod bunu başlanğıcda oxuyur, ona görə qıfıllı koda toxunulmur). Bu qutu qıfıllı koddan ƏVVƏL işləməlidir.
+(function () {
+  try { localStorage.setItem('sy_speak', '1'); } catch (e) {}
+})();
+// ╚══ ⚪ AYARLAR SONU ══ 🔒 SON [Qıfıllanmış kod]
+// #endregion
+</script>
+<script>
+// #region ⚪ TANIŞ ÜZLƏR · şəkil + ad + qeyd; «qarşında kim dayanıb» sualında robot adı deyir
+// ╔══════════════════════════════════════════════════════════════════
+// ║ ⚪ TANIŞ ÜZLƏR · şəkil + ad + qeyd; «qarşında kim dayanıb» sualında robot adı deyir
+// ║ 🔒 QIFILLI [Qıfıllanmış kod]: bu hissəyə toxunma. Dəyişmək lazımdırsa əvvəlcə istifadəçidən icazə al.
+// ╟──────────────────────────────────────────────────────────────────
+// 2026-12-01: istifadəçi tələbi. Mətn bazasının altında «👤 Tanış üzlər» kartı: hər şəxs üçün (1) dördbucaq şəkil yeri + «📷 Şəkil çək» (ÖN kamera açılır, «📸 Çək») və «🖼 Qalereya», (2) sağda ad/soyad xanası, (3) aşağıda əlavə qeyd xanası (boş qala bilər).
+// Saxlama: localStorage `faces_v1` + `faces_v1_bak` + IndexedDB `faces_store` (şəkillər 360 px-ə kiçildilir). «💾 Yadda saxla» düyməsi hər yerə yazıb geri oxuyur. Standart BAĞLI («🔒 Aç və dəyiş»), təsadüfən dəyişməsin.
+// Robot: AYRI FUNKSİYA DEYİL. Mövcud «bax gör qarşında kim var / kim dayanıb / məni tanıyırsan» sistemi (KOD 27 → kamera sorğusu TASK:DESCRIBE) olduğu kimi qalır: tanımadığı adamı əvvəlki kimi təsvir edir (neçə nəfər, cins, təxmini yaş, geyim, nə edir). Bu qutu həmin sorğuya yalnız «Look at the people in the frame» işarəsi olanda saxlanmış şəkilləri + adları + qeydləri əlavə edir və tanıdığı adam üçün «Qarşımda duran şəxs <ad>-dır.» deməsini istəyir. Tanımırsa adlandırmır, təsvir edir. Şəkil saxlanmayıbsa sorğu dəyişmir.
+// Dürüst qeyd: tanıma Gemini-nin şəkil müqayisəsinə əsaslanır (saxlanmış şəkil ilə kameradakı üz). Yanlış tanıya bilər və ya imtina edə bilər; qeyri-müəyyən olanda «əmin deyiləm» deməsi tələb olunur. Ad necə yazılıbsa elə deyilir.
+(function () {
+  var KEY = 'faces_v1', BAK = 'faces_v1_bak', MAXP = 12, faces = [], editing = false, dirty = false, stat = null, listEl = null, tog = null, idbT = null, pick = -1;
+  function mk(tag, css, txt) { var el = document.createElement(tag); if (css) el.style.cssText = css; if (txt != null) el.textContent = txt; return el; }
+  function parse(s) { try { var a = JSON.parse(s || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  function has(a) { return a.some(function (f) { return f && (f.img || String(f.name || '').trim() || String(f.note || '').trim()); }); }
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  var a0 = parse(lsGet(KEY)); if (!has(a0)) a0 = parse(lsGet(BAK)); faces = a0;
+  function clean(t, n) { return String(t || '').replace(/["\\\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n); }
+  window.__knownFaces = function () { return faces.filter(function (f) { return f && f.img && clean(f.name, 60); }); };
+
+  // ---------- Gemini kamera sorğusuna şəkil + ad əlavə et ----------
+  var of = window.fetch;
+  var INSTR = '\n\nKNOWN PEOPLE: the robot\'s owner saved reference photos of known people, each with a name (given below, before the Frame). Keep doing everything described above exactly as usual: say how many people are in the Frame and describe each one briefly (man, woman or child, approximate age, clothes, what they are doing). ADDITIONALLY, compare each person in the Frame with the reference photos. ' +
+    'If a person is clearly the same person as a reference photo, say who it is in Azerbaijani like this: "Qarşımda duran şəxs NAME-dır/dir/dur/dür." (choose the correct Azerbaijani suffix for the name, use the name exactly as written; several known people: name each of them). ' +
+    'If a person matches nobody saved, do NOT name them: just describe them as usual, and if the user asked whether you know them, say honestly that you do not know that person. If you are not sure, say you are not sure. Never use a name that is not in the reference list. Do not read the notes aloud unless the user asked about that person.';
+  if (of) window.fetch = function (url, init) {
+    try {
+      if (String(url).indexOf('generativelanguage.googleapis.com') >= 0 && init && typeof init.body === 'string' && init.body.indexOf('TASK:DESCRIBE') >= 0 && init.body.indexOf('Look at the people in the frame') >= 0) {
+        var K = window.__knownFaces();
+        if (K.length) {
+          var j = JSON.parse(init.body), parts = j.contents[0].parts, t0 = String(parts[0].text || '').replace(/You cannot recognize who a person is by face;[^.]*\./, 'If asked whether you know them and they match nobody saved, say honestly that you do not know that person.');
+          var refs = []; K.forEach(function (f) { var note = clean(f.note, 300); refs.push({ text: 'Reference photo of "' + clean(f.name, 60) + '"' + (note ? ' (background notes: ' + note + ')' : '') + ':' }); refs.push({ inline_data: { mime_type: 'image/jpeg', data: String(f.img).split(',')[1] || '' } }); });
+          j.contents[0].parts = [{ text: t0 + INSTR }].concat(refs, parts.slice(1));
+          var ni = {}; for (var k in init) ni[k] = init[k]; ni.body = JSON.stringify(j);
+          return of.call(this, url, ni);
+        }
+      }
+    } catch (e) {}
+    return of.apply(this, arguments);
+  };
+
+  // ---------- Yadda saxlama ----------
+  function idbOpen(cb) { try { var r = indexedDB.open('faces_store', 1); r.onupgradeneeded = function () { try { r.result.createObjectStore('k'); } catch (e) {} }; r.onsuccess = function () { cb(r.result); }; r.onerror = function () { cb(null); }; } catch (e) { cb(null); } }
+  function idbPut(str, cb) { var done = false; function fin(v) { if (!done) { done = true; if (cb) cb(v); } } setTimeout(function () { fin(false); }, 4000); idbOpen(function (db) { if (!db) return fin(false); try { var tx = db.transaction('k', 'readwrite'); tx.objectStore('k').put(str, 'f'); tx.oncomplete = function () { try { db.close(); } catch (e) {} fin(true); }; tx.onerror = tx.onabort = function () { fin(false); }; } catch (e) { fin(false); } }); }
+  function idbGet(cb) { idbOpen(function (db) { if (!db) return cb(null); try { var q = db.transaction('k', 'readonly').objectStore('k').get('f'); q.onsuccess = function () { try { db.close(); } catch (e) {} cb(q.result || null); }; q.onerror = function () { cb(null); }; } catch (e) { cb(null); } }); }
+  function setStat(color, txt) { if (stat) { stat.style.color = color; stat.textContent = txt; } }
+  function save() {
+    dirty = true; var s = JSON.stringify(faces), ok = false;
+    try { localStorage.setItem(KEY, s); localStorage.setItem(BAK, s); ok = localStorage.getItem(KEY) === s; } catch (e) { ok = false; }
+    setStat(ok ? 'var(--warn)' : 'var(--bad)', ok ? '✏ Dəyişiklik var. Təsdiq üçün «💾 Yadda saxla» düyməsinə bas' : '⚠ Telefon yaddaşa yazmır (yer çatmır?). «💾 Yadda saxla» düyməsinə bas və nəticəyə bax');
+    clearTimeout(idbT); idbT = setTimeout(function () { idbPut(JSON.stringify(faces)); }, 400);
+  }
+  function fullSave() {
+    var s = JSON.stringify(faces), ls = false;
+    try { localStorage.setItem(KEY, s); localStorage.setItem(BAK, s); ls = localStorage.getItem(KEY) === s && localStorage.getItem(BAK) === s; } catch (e) { ls = false; }
+    idbPut(s, function (idb) {
+      var d = new Date(), p = function (x) { return (x < 10 ? '0' : '') + x; }, ok = ls || idb; if (ok) dirty = false;
+      setStat(ok ? 'var(--ok)' : 'var(--bad)', (ok ? '✅ Yadda saxlandı ' : '❌ SAXLANMADI ') + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) + ' · ' + faces.length + ' şəxs · localStorage ' + (ls ? '✓' : '✗') + ' · IndexedDB ' + (idb ? '✓' : '✗'));
+    });
+  }
+  function flushNow() { try { if (has(faces)) { var s = JSON.stringify(faces); localStorage.setItem(KEY, s); localStorage.setItem(BAK, s); } } catch (e) {} }
+  document.addEventListener('visibilitychange', function () { if (document.hidden) flushNow(); });
+  document.addEventListener('pause', flushNow, false);
+  window.addEventListener('pagehide', flushNow);
+
+  // ---------- Şəkil: kiçilt və saxla ----------
+  function shrink(src, w, h, cb) {
+    var s = Math.min(1, 360 / Math.max(w, h)), cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(w * s)); cv.height = Math.max(1, Math.round(h * s));
+    cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height); cb(cv.toDataURL('image/jpeg', 0.8));
+  }
+  function setImg(i, url) { if (!faces[i]) return; faces[i].img = url; save(); render(); }
+  function fromFile(file, i) {
+    if (!file) return;
+    function viaImg() { var u = URL.createObjectURL(file), im = new Image(); im.onload = function () { shrink(im, im.naturalWidth, im.naturalHeight, function (d) { setImg(i, d); }); URL.revokeObjectURL(u); }; im.onerror = function () { setStat('var(--bad)', '⚠ Şəkil oxunmadı'); }; im.src = u; }
+    if (window.createImageBitmap) { createImageBitmap(file, { imageOrientation: 'from-image' }).then(function (bm) { shrink(bm, bm.width, bm.height, function (d) { setImg(i, d); }); }).catch(viaImg); } else viaImg();
+  }
+  var galIn = mk('input'); galIn.type = 'file'; galIn.accept = 'image/*'; galIn.style.display = 'none';
+  var camIn = mk('input'); camIn.type = 'file'; camIn.accept = 'image/*'; camIn.setAttribute('capture', 'user'); camIn.style.display = 'none';
+  galIn.addEventListener('change', function () { fromFile(galIn.files && galIn.files[0], pick); galIn.value = ''; });
+  camIn.addEventListener('change', function () { fromFile(camIn.files && camIn.files[0], pick); camIn.value = ''; });
+
+  function capture(i) {                                     // ön kamera, tam ekran önizləmə, «📸 Çək»
+    pick = i; var stream = null;
+    var ov = mk('div', 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483000;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:12px');
+    var v = document.createElement('video'); v.setAttribute('playsinline', ''); v.muted = true; v.autoplay = true; v.style.cssText = 'max-width:100%;max-height:65%;transform:scaleX(-1);background:#111;border-radius:12px';
+    var msg = mk('div', 'color:#fff;font-size:14px;text-align:center', 'Ön kamera açılır...');
+    var row = mk('div', 'display:flex;gap:12px');
+    var shoot = mk('button', 'padding:14px 22px;font-size:16px;font-weight:700;background:#22c55e;color:#052e16', '📸 Çək'); shoot.type = 'button';
+    var cancel = mk('button', 'padding:14px 22px;font-size:16px;background:#475569;color:#fff', '✖ Ləğv'); cancel.type = 'button';
+    row.appendChild(shoot); row.appendChild(cancel); ov.appendChild(v); ov.appendChild(msg); ov.appendChild(row); document.body.appendChild(ov);
+    function close() { try { if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} try { document.body.removeChild(ov); } catch (e) {} }
+    cancel.addEventListener('click', close);
+    shoot.addEventListener('click', function () {
+      if (!v.videoWidth) { msg.textContent = 'Kameradan kadr hələ gəlmir, bir az gözləyin'; return; }
+      shrink(v, v.videoWidth, v.videoHeight, function (d) { close(); setImg(i, d); });
+    });
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { close(); camIn.click(); return; }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }).then(function (s) {
+      stream = s; v.srcObject = s; try { v.play(); } catch (e) {} msg.textContent = 'Üzünüzü çərçivəyə salın və «📸 Çək» basın';
+    }).catch(function () { close(); setStat('var(--warn)', 'Ön kamera açılmadı (kamera məşğul ola bilər: robotun kamerasını bağlayın). Telefonun kamera tətbiqi açılır...'); try { camIn.click(); } catch (e) {} });
+  }
+
+  // ---------- Ekran ----------
+  var delArm = -1, delT = null;
+  function render() {
+    if (!listEl) return; listEl.textContent = '';
+    faces.forEach(function (f, i) {
+      var box = mk('div', 'border:1px solid #334155;border-radius:12px;padding:8px;margin-top:8px');
+      var top = mk('div', 'display:flex;gap:10px;align-items:flex-start');
+      var left = mk('div', 'flex:0 0 auto;width:104px');
+      var ph = mk('div', 'width:104px;height:136px;border:2px dashed #64748b;border-radius:10px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:11px;color:var(--muted);overflow:hidden;background:#0f172a');
+      if (f.img) { var im = document.createElement('img'); im.src = f.img; im.style.cssText = 'width:100%;height:100%;object-fit:cover'; ph.appendChild(im); } else ph.textContent = '🙂 Şəkil yeri';
+      var b1 = mk('button', 'width:100%;margin-top:5px;padding:6px 4px;font-size:12px', '📷 Şəkil çək'); b1.type = 'button'; b1.addEventListener('click', function () { capture(i); });
+      var b2 = mk('button', 'width:100%;margin-top:5px;padding:6px 4px;font-size:12px', '🖼 Qalereya'); b2.type = 'button'; b2.addEventListener('click', function () { pick = i; galIn.click(); });
+      left.appendChild(ph); left.appendChild(b1); left.appendChild(b2);
+      var right = mk('div', 'flex:1 1 auto;min-width:0');
+      right.appendChild(mk('div', 'font-size:11px;color:var(--muted)', 'Adı və soyadı (robot belə deyəcək):'));
+      var nm = mk('input', 'width:100%;margin-top:4px'); nm.type = 'text'; nm.placeholder = 'məs. Muxtar Nəzərov'; nm.value = f.name || ''; nm.addEventListener('input', function () { faces[i].name = nm.value; save(); });
+      right.appendChild(nm);
+      var del = mk('button', 'margin-top:8px;padding:5px 10px;font-size:12px;background:#7f1d1d;color:#fff', delArm === i ? '❓ Sil: təsdiqlə' : '🗑 Sil'); del.type = 'button';
+      del.addEventListener('click', function () { if (delArm === i) { faces.splice(i, 1); delArm = -1; save(); render(); } else { delArm = i; clearTimeout(delT); delT = setTimeout(function () { delArm = -1; render(); }, 3000); render(); } });
+      right.appendChild(del); top.appendChild(left); top.appendChild(right); box.appendChild(top);
+      box.appendChild(mk('div', 'font-size:11px;color:var(--muted);margin-top:8px', 'Əlavə qeyd (boş qala bilər):'));
+      var nt = mk('textarea', 'width:100%;min-height:60px;margin-top:4px'); nt.placeholder = 'istəyə görə: kimdir, nə lazımdır...'; nt.value = f.note || ''; nt.addEventListener('input', function () { faces[i].note = nt.value; save(); });
+      box.appendChild(nt); listEl.appendChild(box);
+    });
+    applyLock();
+  }
+  function applyLock() { if (!listEl) return; listEl.style.opacity = editing ? '1' : '0.4'; listEl.style.pointerEvents = editing ? '' : 'none'; Array.prototype.forEach.call(listEl.querySelectorAll('input,textarea,button'), function (el) { el.disabled = !editing; }); if (addBtn) addBtn.disabled = !editing; if (tog) tog.textContent = editing ? '✅ Bağla' : '🔒 Aç və dəyiş'; }
+  var addBtn = null;
+  function build() {
+    if (document.getElementById('facesPanel')) return true;
+    var anchor = document.getElementById('kbPanel') || document.getElementById('voicePanel'); if (!anchor || !anchor.parentNode) return false;
+    var card = mk('div', ''); card.className = 'card'; card.id = 'facesPanel';
+    var head = mk('div', 'display:flex;align-items:center;justify-content:space-between;gap:8px');
+    head.appendChild(mk('b', 'font-size:13px', '👤 Tanış üzlər: şəkil, ad, qeyd'));
+    tog = mk('button', 'flex:0 0 auto;padding:4px 10px;font-size:12px', '🔒 Aç və dəyiş'); tog.type = 'button';
+    tog.addEventListener('click', function () { var was = editing; editing = !editing; applyLock(); if (was && dirty) fullSave(); });
+    head.appendChild(tog); card.appendChild(head);
+    stat = mk('div', 'font-size:11px;margin-top:4px;color:var(--muted)', '💾 Şəkillər telefonda 2 yerdə saxlanır'); card.appendChild(stat);
+    card.appendChild(mk('div', 'font-size:11px;color:var(--muted);margin-top:4px', 'Robotun adını çəkib «bax gör qarşında kim dayanıb» və ya «məni tanıyırsan?» deyəndə robot adəti üzrə qarşıdakını təsvir edir; saxlanmış şəkildəki adamdırsa «Qarşımda duran şəxs …» deyib adını çəkir. Düzəltmək üçün «🔒 Aç və dəyiş», bitəndə «💾 Yadda saxla».'));
+    listEl = mk('div', ''); card.appendChild(listEl);
+    addBtn = mk('button', 'width:100%;margin-top:10px', '➕ Yeni şəxs'); addBtn.type = 'button'; addBtn.className = 'primary';
+    addBtn.addEventListener('click', function () { if (faces.length >= MAXP) { setStat('var(--warn)', 'Ən çox ' + MAXP + ' şəxs'); return; } faces.push({ name: '', note: '', img: '' }); save(); render(); });
+    card.appendChild(addBtn);
+    var sv = mk('button', 'width:100%;margin-top:10px;padding:12px;font-size:15px;font-weight:700;background:var(--ok);color:#052e16', '💾 Yadda saxla'); sv.type = 'button'; sv.addEventListener('click', fullSave); card.appendChild(sv);
+    card.appendChild(galIn); card.appendChild(camIn);
+    anchor.parentNode.insertBefore(card, anchor.nextSibling);
+    if (!faces.length) faces = [{ name: '', note: '', img: '' }];
+    render();
+    idbGet(function (str) { try { var a = JSON.parse(str || '[]'); if (Array.isArray(a) && has(a) && !has(faces)) { faces = a; render(); try { localStorage.setItem(KEY, JSON.stringify(faces)); localStorage.setItem(BAK, JSON.stringify(faces)); } catch (e) {} setStat('var(--ok)', '💾 Şəkillər ehtiyat yaddaşdan bərpa olundu'); } } catch (e) {} });
+    return true;
+  }
+  function start() { var n = 0, iv = setInterval(function () { if (build() || ++n > 40) clearInterval(iv); }, 250); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
+// ╚══ ⚪ TANIŞ ÜZLƏR SONU ══ 🔒 SON [Qıfıllanmış kod]
+// #endregion
+</script>
+<script>
+// #region ⚪ ÜZ HİSSLƏRİ · səs əmri ilə anlıq ifadə + hava cavabında yalançı gülüş düzəlişi
+// ╔════════════════════════════════════════════════════════════════════════════════════════════════
+// ║ ⚪ ÜZ HİSSLƏRİ · səs əmri ilə anlıq ifadə + hava cavabında yalançı gülüş düzəlişi
+// ║ 🔒 QIFILLI [Qıfıllanmış kod]: bu hissəyə toxunma. Dəyişmək lazımdırsa əvvəlcə istifadəçidən icazə al.
+// ╟────────────────────────────────────────────────────────────────────────────────────────────────
+// 2026-12-02: istifadəçi tələbi. (1) Hava cavabında «Yüngül külək» sözündəki «gül» qıfıllı üz kodunun gülüş reaksiyasını işə salırdı. Burada RB.say/RB.heard-ə verilən mətndə başqa sözün SONUNDAKI «gül/gul» zərərsizləşdirilir (qıfıllı kod dəyişmir); tək «gül» sözü və «gülürəm» kimi sözlər olduğu kimi qalır.
+// (2) Robotun adı çəkiləndən sonra qısa əmr: gül, ağla, yat, gözləri yum, əsnə, rəqs et, sevin, gülümsə, təəccüblən, əsəbləş → üzdə həmin ifadə 3–6 san. göstərilir, sonra üz normala qayıdır. Gemini marşrutlaşdırıcısının (TASK:ROUTER) cavabında cümlə qısa əmrdirsə və robot çağırılıbsa ifadə dərhal verilir, niyyət «none» edilir (başqa heç nə icra olunmur).
+// Pozalar: gül=laugh, ağla=sad, yat/gözləri yum=sleep (gözlər tam yumulu, KOD 01-də icazə ilə əlavə), əsəbləş=angry (KOD 01-də icazə ilə əlavə), əsnə=yawn, rəqs=dance, sevin=joy, gülümsə=smile, təəccüblən=surprise.
+// ╚─────────────────────────────────────────────────────────────────────────────────────────────────
+(function () {
+  function asc(s) { return String(s || '').toLowerCase().replace(/ə/g, 'e').replace(/ö/g, 'o').replace(/ü/g, 'u').replace(/ç/g, 'c').replace(/ş/g, 's').replace(/ğ/g, 'g').replace(/ı/g, 'i').replace(/i̇/g, 'i').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+  /* (1) yalançı gülüş: başqa sözün sonundakı «gül» */
+  function clean(t) { return String(t || '').replace(/([A-Za-zƏəÖöÜüÇçŞşĞğİıI])(gül|gul|gülün|gulun)(?=$|[\s.,!?;:])/gi, '$1gyl'); }
+  function wrap() {
+    var R = window.RB; if (!R || R.__em) return false;
+    var s0 = R.say, h0 = R.heard;
+    R.say = function (t) { return s0.call(R, clean(t)); };
+    R.heard = function (t) { return h0.call(R, clean(t)); };
+    R.__em = 1; return true;
+  }
+  if (!wrap()) { var n = 0, iv = setInterval(function () { if (wrap() || ++n > 60) clearInterval(iv); }, 250); }
+  /* (2) əmrlər */
+  var CMDS = [
+    [/^(?:gul|guler|gulun|gulsene|gulsen|bir gul)$/, 'laugh', 4500],
+    [/^(?:gulumse|gulumsun|gulumsey)$/, 'smile', 3500],
+    [/^(?:agla|aglayin|aglasana|agla bir)$/, 'sad', 4500],
+    [/^(?:yat|yuxla|yatin|yatsana|yuxuya get|yatmaq vaxti)$/, 'sleep', 5500],
+    [/^(?:gozlerini yum|gozleri yum|gozlerini bagla|gozleri bagla|gozunu yum|gozlerini yumun)$/, 'sleep', 4500],
+    [/^(?:esebles|esebleshin|hirslen|hirslenin|qezeblen|esebi|qezebles|esebles bir)$/, 'angry', 4500],
+    [/^(?:esne|esneyin|esne bir)$/, 'yawn', 4000],
+    [/^(?:reqs et|reqs|reqs ele|reqs oyna|oyna|oynayin)$/, 'dance', 5200],
+    [/^(?:sevin|sevinin|xosbext ol|xosbext)$/, 'joy', 4000],
+    [/^(?:teecublen|teecub et|teceubblen|sasqin ol|sasqin)$/, 'surprise', 3500]
+  ];
+  var FILL = /^(?:(?:zehmet olmasa|indi|bir az|ele|bir|de|get|hele|bir de|iki|3|5) )+/;
+  function cmdOf(heard) {
+    var a = asc(heard); if (!a) return null;
+    var w = a.split(' '); if (w.length > 6) return null;
+    for (var skip = 0; skip <= 2 && skip < w.length; skip++) {          // 0–2 söz: robotun adı (və ya çağırış sözü)
+      var rest = w.slice(skip).join(' ').replace(FILL, '').replace(/ (?:zehmet olmasa|indi|bir az|ele|de|bir|biraz)$/, '').trim();
+      for (var i = 0; i < CMDS.length; i++) if (CMDS[i][0].test(rest)) return CMDS[i];
+    }
+    return null;
+  }
+  var of = window.fetch;
+  window.fetch = function (url, init) {
+    var p = of.apply(this, arguments), isR = false, heard0 = '';
+    try {
+      isR = String(url).indexOf('generativelanguage.googleapis.com') >= 0 && init && typeof init.body === 'string' && init.body.indexOf('TASK:ROUTER') >= 0;
+      if (isR) { var m = /User said: ("(?:[^"\\]|\\.)*")\s*$/.exec(JSON.parse(init.body).contents[0].parts[0].text); heard0 = m ? JSON.parse(m[1]) : ''; }
+    } catch (e) { isR = false; }
+    if (!isR) return p;
+    return p.then(function (resp) {
+      if (!resp || !resp.ok) return resp;
+      return resp.clone().json().then(function (j) {
+        var txt = j.candidates[0].content.parts.map(function (x) { return x.text || ''; }).join('').trim(), r;
+        try { r = JSON.parse(txt.replace(/^```(?:json)?|```$/g, '').trim()); } catch (e) { return resp; }
+        if (!r || r.called !== true) return resp;
+        var c = cmdOf(r.heard || heard0); if (!c) return resp;
+        try { window.RB.emote(c[1], c[2]); } catch (e) {}
+        r.intent = 'none'; r.answer = null; r.drive = null; r.steps = null; r.goal = null; r.target = null; r.target_en = null; r.question = null;
+        j.candidates[0].content.parts = [{ text: JSON.stringify(r) }];
+        return new Response(JSON.stringify(j), { status: resp.status, statusText: resp.statusText, headers: { 'Content-Type': 'application/json' } });
+      }).catch(function () { return resp; });
+    });
+  };
+  window.__emoCmd = cmdOf;
+})();
+// ╚══ ⚪ ÜZ HİSSLƏRİ SONU ══ 🔒 SON [Qıfıllanmış kod]
 // #endregion
 </script>
 <script>
@@ -2781,7 +3032,7 @@
   // ╟──────────────────────────────────────────────────────────────────
   var gy = { on: false, alpha: null, beta: null, gamma: null, abs: false, heading: null, curAxis: 'y', lastAt: 0, n: 0, zero: null, rendered: 0, t0: 0, lastRes: '' };
   var gt = null;                                           // aktiv dönmə: {dir, sign, target, cum, ...}
-  var turnPct = Math.max(0, Math.min(100, +sget('turn_pct', 45)));    // dönmə sürəti 0-100% (Arduino: P<PWM 0..255>\n)
+  var turnPct = Math.max(0, Math.min(100, +sget('turn_pct', 100)));    // dönmə sürəti 0-100% (Arduino: P<PWM 0..255>\n)
   var liveAt = {};
   function liveSend(key, fn) { var n = Date.now(); if (connected && BT && n - (liveAt[key] || 0) >= 80) { liveAt[key] = n; send(fn()); } }
   function pctToPwm(pct) { return Math.max(0, Math.min(255, Math.round((pct / 100) * 255))); }   // 0% -> 0, 100% -> 255
@@ -4352,7 +4603,8 @@
   function isStopWord(text) {
     var t = norm(text).split(' ').filter(Boolean), i;
     if (!t.length || t.length > 4) return false;
-    for (i = 0; i < t.length; i++) if (t[i].indexOf('dayan') === 0 || t[i] === 'dayin' || t[i] === 'stop' || t[i] === 'stob' || t[i] === 'saxla' || t[i] === 'dur' || t[i] === 'durun' || t[i] === 'besdir') return true;
+    if (/(^| )(kim|kimi|kimdir|kimdi|nece|hara|nedir)( |$)/.test(t.join(' '))) return false;                  // 2026-12-02: «kim dayanıb» sualı STOP deyil
+    for (i = 0; i < t.length; i++) if (/^dayan(in|sana|sin)?$/.test(t[i]) || t[i] === 'dayin' || t[i] === 'stop' || t[i] === 'stob' || t[i] === 'saxla' || t[i] === 'dur' || t[i] === 'durun' || t[i] === 'besdir') return true;
     return false;
   }
   // ╚══ 🟡 SƏS SONU ══ 🔒 SON [Səs qəbulu və tanıma]
@@ -5435,7 +5687,7 @@
   // ║ 🟠 ƏMR TANIMA · sadə əmr tanıma (localSimpleCommand)
   // ║ 🔒 QIFILLI [Hərəkət əmrləri və dönmə]: bu hissəyə toxunma. Dəyişmək lazımdırsa əvvəlcə istifadəçidən icazə al.
   // ╟──────────────────────────────────────────────────────────────────
-  function localSimpleCommand(text) { if (isCompoundMove(text)) return null; return basicMotion(text) || dbLookup(text) || localKeywordGuard(text); }
+  function localSimpleCommand(text) { if (isCompoundMove(text)) return null; if (/(^| )(kim|kimi|kimdir|kimdi|dayanib|dayanan|dayanir|dayanmis|dayanmisan|dayaniblar)( |$)/.test(norm(text))) return null; return basicMotion(text) || dbLookup(text) || localKeywordGuard(text); }
   // ╚══ 🟠 ƏMR TANIMA SONU ══ 🔒 SON [Hərəkət əmrləri və dönmə]
   // #endregion
 
