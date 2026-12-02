@@ -1195,10 +1195,15 @@
   var BAK = KEY + '_bak', stat = null, idbT = null;
   function parseArr(s) { try { var a = JSON.parse(s || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
   function hasText(a) { return !!(a && a.some && a.some(function (e) { return e && (String(e.h || '').trim() || String(e.x || '').trim()); })); }
+  // 2026-12-02: səbəb ehtimalı: localStorage dolur (səs keşi `tts1|…` bir neçə MB tutur) → mətn yazılmır, köhnə versiya qalır. İndi yazı alınmasa səs keşi (yalnız keş, silinəndə yenidən yaranır) təmizlənir və yazı təkrarlanır; IndexedDB-yə vaxt damğası yazılır, o localStorage-dan YENİ olarsa açılışda ondan bərpa olunur.
+  function evictTts() { try { var del = [], i, k; for (i = 0; i < localStorage.length; i++) { k = localStorage.key(i); if (k && k.indexOf('tts1|') === 0) del.push(k); } del.forEach(function (x) { localStorage.removeItem(x); }); return del.length; } catch (e) { return 0; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { evictTts(); try { localStorage.setItem(k, v); return true; } catch (e2) { return false; } } }
+  function lsSave(s) { var a = lsSet(KEY, s), c = lsSet(BAK, s); lsSet(KEY + '_t', String(Date.now())); var ok = false; try { ok = localStorage.getItem(KEY) === s; } catch (e) {} return ok && a && c; }
+  function lsT() { try { return +localStorage.getItem(KEY + '_t') || 0; } catch (e) { return 0; } }
   function load() { var a = parseArr(localStorage.getItem(KEY)); if (hasText(a)) return a; var b = parseArr(localStorage.getItem(BAK)); return hasText(b) ? b : a; }
   function idbOpen(cb) { try { var r = indexedDB.open('kb_store', 1); r.onupgradeneeded = function () { try { r.result.createObjectStore('k'); } catch (e) {} }; r.onsuccess = function () { cb(r.result); }; r.onerror = function () { cb(null); }; } catch (e) { cb(null); } }
-  function idbPut(s) { idbOpen(function (db) { if (!db) return; try { var tx = db.transaction('k', 'readwrite'); tx.objectStore('k').put(s, 'kb'); tx.oncomplete = function () { try { db.close(); } catch (e) {} }; } catch (e) {} }); }
-  function idbGet(cb) { idbOpen(function (db) { if (!db) return cb(null); try { var q = db.transaction('k', 'readonly').objectStore('k').get('kb'); q.onsuccess = function () { try { db.close(); } catch (e) {} cb(q.result || null); }; q.onerror = function () { cb(null); }; } catch (e) { cb(null); } }); }
+  function idbPut(s) { idbOpen(function (db) { if (!db) return; try { var tx = db.transaction('k', 'readwrite'); tx.objectStore('k').put(s, 'kb'); tx.objectStore('k').put(String(Date.now()), 'kbt'); tx.oncomplete = function () { try { db.close(); } catch (e) {} }; } catch (e) {} }); }
+  function idbGet(cb) { idbOpen(function (db) { if (!db) return cb(null); try { var os = db.transaction('k', 'readonly').objectStore('k'), q = os.get('kb'), q2 = os.get('kbt'); q.onsuccess = function () { var tt = 0; q2.onsuccess = function () { tt = +q2.result || 0; }; setTimeout(function () { try { db.close(); } catch (e) {} cb(q.result || null, tt); }, 60); }; q.onerror = function () { cb(null); }; } catch (e) { cb(null); } }); }
   var dirty = false;
   function showSaved(ok, n) {                                // avtomatik yazı: təsdiq deyil, yalnız «Yadda saxla» düyməsi təsdiq edir
     if (!stat) return; stat.style.color = ok ? 'var(--warn)' : 'var(--bad)';
@@ -1206,7 +1211,7 @@
   }
   function save() {
     dirty = true; var s = JSON.stringify(data), ok = false;
-    try { localStorage.setItem(KEY, s); localStorage.setItem(BAK, s); ok = localStorage.getItem(KEY) === s; } catch (e) { ok = false; }
+    ok = lsSave(s);
     showSaved(ok, s.length);
     clearTimeout(idbT); idbT = setTimeout(function () { idbPut(JSON.stringify(data)); }, 400);
   }
@@ -1222,11 +1227,11 @@
   }
   function idbPutV(str, cb) {
     var done = false; function fin(v) { if (!done) { done = true; cb(v); } } setTimeout(function () { fin(false); }, 4000);
-    idbOpen(function (db) { if (!db) return fin(false); try { var tx = db.transaction('k', 'readwrite'); tx.objectStore('k').put(str, 'kb'); tx.oncomplete = function () { try { db.close(); } catch (e) {} fin(true); }; tx.onerror = tx.onabort = function () { fin(false); }; } catch (e) { fin(false); } });
+    idbOpen(function (db) { if (!db) return fin(false); try { var tx = db.transaction('k', 'readwrite'); tx.objectStore('k').put(str, 'kb'); tx.objectStore('k').put(String(Date.now()), 'kbt'); tx.oncomplete = function () { try { db.close(); } catch (e) {} fin(true); }; tx.onerror = tx.onabort = function () { fin(false); }; } catch (e) { fin(false); } });
   }
   function fullSave() {                                       // «💾 Yadda saxla»: hər yerə yazır, geri oxuyub yoxlayır, nəticəni göstərir
     var str = JSON.stringify(data), r = { ls: false, idb: false, file: null }, left = 2;
-    try { localStorage.setItem(KEY, str); localStorage.setItem(BAK, str); r.ls = localStorage.getItem(KEY) === str && localStorage.getItem(BAK) === str; } catch (e) { r.ls = false; }
+    r.ls = lsSave(str);
     function fin() {
       if (--left > 0) return; var d = new Date(), p = function (x) { return (x < 10 ? '0' : '') + x; }, ok = r.ls || r.idb || r.file;
       if (ok) dirty = false;
@@ -1234,7 +1239,7 @@
     }
     idbPutV(str, function (v) { r.idb = v; fin(); }); filePut(str, function (v) { r.file = v; fin(); });
   }
-  function flushNow() { try { var s = JSON.stringify(data); if (hasText(data) || !hasText(parseArr(localStorage.getItem(KEY)))) { localStorage.setItem(KEY, s); localStorage.setItem(BAK, s); } clearTimeout(idbT); if (hasText(data)) idbPut(s); } catch (e) {} }
+  function flushNow() { try { var s = JSON.stringify(data); if (hasText(data) || !hasText(parseArr(localStorage.getItem(KEY)))) { lsSave(s); } clearTimeout(idbT); if (hasText(data)) idbPut(s); } catch (e) {} }
   document.addEventListener('visibilitychange', function () { if (document.hidden) flushNow(); });
   document.addEventListener('pause', flushNow, false);
   window.addEventListener('pagehide', flushNow);
@@ -1346,10 +1351,10 @@
     var boot = mk('div', 'font-size:11px;color:var(--muted);margin-top:3px'); card.insertBefore(boot, stat.nextSibling);
     function bootTxt(src) { var nm = '?', ky = '?'; try { nm = localStorage.getItem('robot_name_v37') ? 'bəli' : 'xeyr'; ky = localStorage.getItem('gemini_key') ? 'bəli' : 'xeyr'; } catch (e) {} boot.textContent = 'ℹ Açılış №' + ln + ' · mətn bazası: ' + (hasText(data) ? data.length + ' qeyd (mənbə: ' + src + ')' : 'BOŞDUR') + ' · robot adı yaddaşda: ' + nm + ' · açar yaddaşda: ' + ky; }
     var srcName = hasText(parseArr(localStorage.getItem(KEY))) ? 'localStorage' : hasText(parseArr(localStorage.getItem(BAK))) ? 'ehtiyat nüsxə' : '—'; bootTxt(srcName);
-    function restoreFrom(str, name) { try { var a = JSON.parse(str || '[]'); if (Array.isArray(a) && hasText(a) && !hasText(data)) { data = a; migrate(); render(); try { localStorage.setItem(KEY, JSON.stringify(data)); localStorage.setItem(BAK, JSON.stringify(data)); } catch (e) {} bootTxt(name + ' (bərpa olundu)'); return true; } } catch (e) {} return false; }
+    function restoreFrom(str, name) { try { var a = JSON.parse(str || '[]'); if (Array.isArray(a) && hasText(a) && !hasText(data)) { data = a; migrate(); render(); lsSave(JSON.stringify(data)); bootTxt(name + ' (bərpa olundu)'); return true; } } catch (e) {} return false; }
     fileGet(function (str) { if (str) restoreFrom(str, 'fayl'); });
-    idbGet(function (str) {                                   // əsas yer boşdursa IndexedDB ehtiyatından bərpa
-      try { var a = JSON.parse(str || '[]'); if (Array.isArray(a) && hasText(a) && !hasText(data)) { data = a; migrate(); render(); try { localStorage.setItem(KEY, JSON.stringify(data)); localStorage.setItem(BAK, JSON.stringify(data)); } catch (e) {} if (stat) { stat.style.color = 'var(--ok)'; stat.textContent = '💾 Mətnlər ehtiyat yaddaşdan bərpa olundu'; } } } catch (e) {}
+    idbGet(function (str, tt) {                               // əsas yer boşdursa və ya IndexedDB-dəki nüsxə daha YENİdirsə ondan bərpa
+      try { var a = JSON.parse(str || '[]'); if (Array.isArray(a) && hasText(a) && (!hasText(data) || (tt || 0) > lsT() + 1000) && !editing && JSON.stringify(a) !== JSON.stringify(data)) { data = a; migrate(); render(); lsSave(JSON.stringify(data)); if (stat) { stat.style.color = 'var(--ok)'; stat.textContent = '💾 Mətnlər ehtiyat yaddaşdan bərpa olundu'; } } } catch (e) {}
     });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build); else build();
@@ -1523,16 +1528,17 @@
 
   // ---------- Gemini kamera sorğusuna şəkil + ad əlavə et ----------
   var of = window.fetch;
-  var INSTR = '\n\nKNOWN PEOPLE: the robot\'s owner saved reference photos of known people, each with a name (given below, before the Frame). Keep doing everything described above exactly as usual: say how many people are in the Frame and describe each one briefly (man, woman or child, approximate age, clothes, what they are doing). ADDITIONALLY, compare each person in the Frame with the reference photos. ' +
-    'If a person is clearly the same person as a reference photo, say who it is in Azerbaijani like this: "Qarşımda duran şəxs NAME-dır/dir/dur/dür." (choose the correct Azerbaijani suffix for the name, use the name exactly as written; several known people: name each of them). ' +
-    'If a person matches nobody saved, do NOT name them: just describe them as usual, and if the user asked whether you know them, say honestly that you do not know that person. If you are not sure, say you are not sure. Never use a name that is not in the reference list. Do not read the notes aloud unless the user asked about that person.';
+  // 2026-12-02: tanıdığı şəxsdə TƏSVİR YOXDUR (yaş, paltar, say): yalnız «Bu şəxs NAME-dır.» + saxlanmış qeyd olduğu kimi. Tanımadığı şəxsdə əvvəlki təsvir davranışı.
+  var INSTR = '\n\nKNOWN PEOPLE: the robot\'s owner saved reference photos of known people, each with a name and sometimes background notes (given below, before the Frame). First compare each person in the Frame with the reference photos. ' +
+    'RULE A: if a person clearly is the same person as a reference photo, do NOT describe that person at all (no age, no clothes, no activity, no count, no place). Answer ONLY in Azerbaijani: "Bu şəxs NAME-dır/dir/dur/dür." (choose the correct Azerbaijani suffix, use the name exactly as written) and, if that person has background notes, then say the notes sentence(s) right after it, exactly as written, adding nothing. If several known people are in the Frame, one such answer for each. ' +
+    'RULE B: a person who matches nobody saved is NOT named: describe such a person as usual (how many people, man, woman or child, approximate age, clothes, what they are doing); if the user asked whether you know them, say honestly that you do not know that person. If both kinds are in the Frame, use RULE A for the known ones and RULE B for the others. If you are not sure whether someone matches, treat them as not matching. Never use a name that is not in the reference list.';
   if (of) window.fetch = function (url, init) {
     try {
       if (String(url).indexOf('generativelanguage.googleapis.com') >= 0 && init && typeof init.body === 'string' && init.body.indexOf('TASK:DESCRIBE') >= 0 && init.body.indexOf('Look at the people in the frame') >= 0) {
         var K = window.__knownFaces();
         if (K.length) {
           var j = JSON.parse(init.body), parts = j.contents[0].parts, t0 = String(parts[0].text || '').replace(/You cannot recognize who a person is by face;[^.]*\./, 'If asked whether you know them and they match nobody saved, say honestly that you do not know that person.');
-          var refs = []; K.forEach(function (f) { var note = clean(f.note, 300); refs.push({ text: 'Reference photo of "' + clean(f.name, 60) + '"' + (note ? ' (background notes: ' + note + ')' : '') + ':' }); refs.push({ inline_data: { mime_type: 'image/jpeg', data: String(f.img).split(',')[1] || '' } }); });
+          var refs = []; K.forEach(function (f) { var note = clean(f.note, 300); refs.push({ text: 'Reference photo of "' + clean(f.name, 60) + '"' + (note ? ' (background notes to say aloud after the name: ' + note + ')' : '') + ':' }); refs.push({ inline_data: { mime_type: 'image/jpeg', data: String(f.img).split(',')[1] || '' } }); });
           j.contents[0].parts = [{ text: t0 + INSTR }].concat(refs, parts.slice(1));
           var ni = {}; for (var k in init) ni[k] = init[k]; ni.body = JSON.stringify(j);
           return of.call(this, url, ni);
@@ -1571,6 +1577,10 @@
     var s = Math.min(1, 360 / Math.max(w, h)), cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(w * s)); cv.height = Math.max(1, Math.round(h * s));
     cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height); cb(cv.toDataURL('image/jpeg', 0.8));
   }
+  // 2026-12-02: şəkil əyri çıxırdı → «sola 90°» (saat əqrəbinin əksinə). Kamera ilə çəkilən şəkil avtomatik, qalan şəkillər «↺ Sola 90°» düyməsi ilə. Piksellər özü çevrilir (robota göndərilən şəkil də düz olur).
+  function rotLeft(url, cb) {
+    var im = new Image(); im.onload = function () { var cv = document.createElement('canvas'); cv.width = im.naturalHeight; cv.height = im.naturalWidth; var c = cv.getContext('2d'); c.translate(0, im.naturalWidth); c.rotate(-Math.PI / 2); c.drawImage(im, 0, 0); cb(cv.toDataURL('image/jpeg', 0.8)); }; im.onerror = function () { cb(url); }; im.src = url;
+  }
   function setImg(i, url) { if (!faces[i]) return; faces[i].img = url; save(); render(); }
   function fromFile(file, i) {
     if (!file) return;
@@ -1595,7 +1605,7 @@
     cancel.addEventListener('click', close);
     shoot.addEventListener('click', function () {
       if (!v.videoWidth) { msg.textContent = 'Kameradan kadr hələ gəlmir, bir az gözləyin'; return; }
-      shrink(v, v.videoWidth, v.videoHeight, function (d) { close(); setImg(i, d); });
+      shrink(v, v.videoWidth, v.videoHeight, function (d) { close(); rotLeft(d, function (r) { setImg(i, r); }); });
     });
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { close(); camIn.click(); return; }
     navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }).then(function (s) {
@@ -1615,7 +1625,8 @@
       if (f.img) { var im = document.createElement('img'); im.src = f.img; im.style.cssText = 'width:100%;height:100%;object-fit:cover'; ph.appendChild(im); } else ph.textContent = '🙂 Şəkil yeri';
       var b1 = mk('button', 'width:100%;margin-top:5px;padding:6px 4px;font-size:12px', '📷 Şəkil çək'); b1.type = 'button'; b1.addEventListener('click', function () { capture(i); });
       var b2 = mk('button', 'width:100%;margin-top:5px;padding:6px 4px;font-size:12px', '🖼 Qalereya'); b2.type = 'button'; b2.addEventListener('click', function () { pick = i; galIn.click(); });
-      left.appendChild(ph); left.appendChild(b1); left.appendChild(b2);
+      var b3 = mk('button', 'width:100%;margin-top:5px;padding:6px 4px;font-size:12px', '↺ Sola 90°'); b3.type = 'button'; b3.addEventListener('click', function () { if (!faces[i] || !faces[i].img) return; rotLeft(faces[i].img, function (r) { setImg(i, r); }); });
+      left.appendChild(ph); left.appendChild(b1); left.appendChild(b2); if (f.img) left.appendChild(b3);
       var right = mk('div', 'flex:1 1 auto;min-width:0');
       right.appendChild(mk('div', 'font-size:11px;color:var(--muted)', 'Adı və soyadı (robot belə deyəcək):'));
       var nm = mk('input', 'width:100%;margin-top:4px'); nm.type = 'text'; nm.placeholder = 'məs. Muxtar Nəzərov'; nm.value = f.name || ''; nm.addEventListener('input', function () { faces[i].name = nm.value; save(); });
