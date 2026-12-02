@@ -1199,6 +1199,9 @@
   function evictTts() { try { var del = [], i, k; for (i = 0; i < localStorage.length; i++) { k = localStorage.key(i); if (k && k.indexOf('tts1|') === 0) del.push(k); } del.forEach(function (x) { localStorage.removeItem(x); }); return del.length; } catch (e) { return 0; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { evictTts(); try { localStorage.setItem(k, v); return true; } catch (e2) { return false; } } }
   function lsSave(s) { var a = lsSet(KEY, s), c = lsSet(BAK, s); lsSet(KEY + '_t', String(Date.now())); var ok = false; try { ok = localStorage.getItem(KEY) === s; } catch (e) {} return ok && a && c; }
+  // 2026-12-02 (2): ƏSL SƏBƏB (ekran görüntüsündən: «17 simvol» = boş massiv): hər səs sorğusunda `data = load()` yaddaşdan YENİ massiv götürüb `data`-nı dəyişirdi; xanalar isə köhnə obyektlərə bağlı qalırdı. Mikrofon açıq olanda (sorğular davamlı gedir) yazdığın mətn `data`-ya düşmürdü, «Yadda saxla» boş massivi yazırdı. İndi: `data` yaddaşdan avtomatik əvəzlənmir (yalnız boşdursa), «Yadda saxla»/bağlama/arxa plan zamanı xanaların DOM dəyəri `data`-ya köçürülür (DOM həqiqətdir).
+  function syncData() { if (!hasText(data)) { var l = load(); if (hasText(l)) { data = l; try { render(); } catch (e) {} } } }
+  function pullDom() { try { if (!list) return; var t = list.querySelectorAll('textarea'), n = Math.floor(t.length / 2), out = [], k; if (!n) return; for (k = 0; k < n; k++) out.push({ h: t[2 * k].value, x: t[2 * k + 1].value }); data = out; } catch (e) {} }
   function lsT() { try { return +localStorage.getItem(KEY + '_t') || 0; } catch (e) { return 0; } }
   function load() { var a = parseArr(localStorage.getItem(KEY)); if (hasText(a)) return a; var b = parseArr(localStorage.getItem(BAK)); return hasText(b) ? b : a; }
   function idbOpen(cb) { try { var r = indexedDB.open('kb_store', 1); r.onupgradeneeded = function () { try { r.result.createObjectStore('k'); } catch (e) {} }; r.onsuccess = function () { cb(r.result); }; r.onerror = function () { cb(null); }; } catch (e) { cb(null); } }
@@ -1209,8 +1212,8 @@
     if (!stat) return; stat.style.color = ok ? 'var(--warn)' : 'var(--bad)';
     stat.textContent = ok ? '✏ Dəyişiklik var (' + n + ' simvol). Təsdiq üçün «💾 Yadda saxla» düyməsinə bas' : '⚠ Telefon yaddaşa yazmır! «💾 Yadda saxla» düyməsinə bas və nəticəyə bax';
   }
-  function save() {
-    dirty = true; var s = JSON.stringify(data), ok = false;
+  function save(np) {
+    if (!np) pullDom(); dirty = true; var s = JSON.stringify(data), ok = false;
     ok = lsSave(s);
     showSaved(ok, s.length);
     clearTimeout(idbT); idbT = setTimeout(function () { idbPut(JSON.stringify(data)); }, 400);
@@ -1230,6 +1233,7 @@
     idbOpen(function (db) { if (!db) return fin(false); try { var tx = db.transaction('k', 'readwrite'); tx.objectStore('k').put(str, 'kb'); tx.objectStore('k').put(String(Date.now()), 'kbt'); tx.oncomplete = function () { try { db.close(); } catch (e) {} fin(true); }; tx.onerror = tx.onabort = function () { fin(false); }; } catch (e) { fin(false); } });
   }
   function fullSave() {                                       // «💾 Yadda saxla»: hər yerə yazır, geri oxuyub yoxlayır, nəticəni göstərir
+    pullDom();
     var str = JSON.stringify(data), r = { ls: false, idb: false, file: null }, left = 2;
     r.ls = lsSave(str);
     function fin() {
@@ -1239,7 +1243,7 @@
     }
     idbPutV(str, function (v) { r.idb = v; fin(); }); filePut(str, function (v) { r.file = v; fin(); });
   }
-  function flushNow() { try { var s = JSON.stringify(data); if (hasText(data) || !hasText(parseArr(localStorage.getItem(KEY)))) { lsSave(s); } clearTimeout(idbT); if (hasText(data)) idbPut(s); } catch (e) {} }
+  function flushNow() { try { pullDom(); var s = JSON.stringify(data); if (hasText(data) || !hasText(parseArr(localStorage.getItem(KEY)))) { lsSave(s); } clearTimeout(idbT); if (hasText(data)) idbPut(s); } catch (e) {} }
   document.addEventListener('visibilitychange', function () { if (document.hidden) flushNow(); });
   document.addEventListener('pause', flushNow, false);
   window.addEventListener('pagehide', flushNow);
@@ -1247,7 +1251,7 @@
   // suallar bir xanada, # ilə ayrılır: «#sual1 #sual2» (# olmasa hər sətir bir sualdır)
   function parseQs(h) { return String(h || '').split(/[#\n]+/).map(function (t) { return t.replace(/\s+/g, ' ').replace(/[?]+\s*$/, '').trim(); }).filter(Boolean); }
   function titlesOf(e) { if (!e) return []; if (typeof e.h === 'string') return parseQs(e.h); return [e.t].concat(Array.isArray(e.a) ? e.a : []).map(function (t) { return String(t || '').trim(); }).filter(Boolean); }
-  function migrate() { var ch = false; data.forEach(function (e) { if (e && typeof e.h !== 'string') { e.h = titlesOf(e).map(function (t) { return '#' + t; }).join(' '); ch = true; } }); if (ch) save(); }   // köhnə «başlıq + başqa suallar» → bir xana
+  function migrate() { var ch = false; data.forEach(function (e) { if (e && typeof e.h !== 'string') { e.h = titlesOf(e).map(function (t) { return '#' + t; }).join(' '); ch = true; } }); if (ch) save(true); }   // köhnə «başlıq + başqa suallar» → bir xana
   function asc(t) { return String(t || '').toLowerCase().replace(/\u0307/g, '').replace(/ə/g, 'e').replace(/ı/g, 'i').replace(/ö/g, 'o').replace(/ü/g, 'u').replace(/ş/g, 's').replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim(); }
   var STOP = /^(kim|kimdir|kimdi|nedir|nedi|ne|haqqinda|haqda|barede|melumat|ver|de|soyle|danis|oxu|ucun|nece|niye|neden|hansi|var|bax|gor|ve|ile|bir|bu|o|ki|mene|sen|taniyirsan|taniyirsiz|tanisan|bilirsen|bilirsiniz|olub|idi|imis|neceydi)$/;
   var MOVE = /\b(get|gel|gelin|yaxinlas|yaxinlasin|don|dondur|tap|axtar|cix|irele|geri|arxaya|saga|sola|stop)\b/;
@@ -1312,7 +1316,7 @@
       function upd() { var n = parseQs(e.h).length; cnt.textContent = n ? '✓ ' + n + ' sual tanındı' : 'Hələ sual yoxdur: # ilə yaz'; }
       ti.addEventListener('input', function () { e.h = ti.value; save(); upd(); });
       var del = mk('button', 'flex:0 0 42px;padding:8px', '🗑'); del.type = 'button'; del.title = 'Sil';
-      del.addEventListener('click', function () { if (!confirm('Bu suallar və mətn silinsin?')) return; data.splice(i, 1); if (!data.length) data.push({ h: '', x: '' }); save(); render(); });
+      del.addEventListener('click', function () { if (!confirm('Bu suallar və mətn silinsin?')) return; data.splice(i, 1); if (!data.length) data.push({ h: '', x: '' }); render(); save(); });
       row.appendChild(ti); row.appendChild(del); box.appendChild(row); box.appendChild(cnt); upd();
       var ta = mk('textarea', 'display:block;width:100%;box-sizing:border-box;min-height:96px;margin-top:6px;border:0;border-radius:8px;padding:8px;background:#0f172a;color:var(--text);font:inherit;font-size:14px;resize:vertical;user-select:text;-webkit-user-select:text');
       ta.placeholder = 'Mətn bura yazılır (yuxarıdakı suallardan hər hansı biri verilsə, robot bunu oxuyacaq)'; ta.value = e.x || '';
@@ -1344,7 +1348,7 @@
     list = mk('div', ''); card.appendChild(list);
     var sv = mk('button', 'width:100%;margin-top:10px;padding:12px;font-size:15px;font-weight:700;background:var(--ok);color:#052e16', '💾 Yadda saxla'); sv.type = 'button'; sv.addEventListener('click', fullSave); card.appendChild(sv);
     add = mk('button', 'width:100%;margin-top:10px', '➕ Yeni suallar və mətn'); add.type = 'button'; add.className = 'primary';
-    add.addEventListener('click', function () { data.push({ h: '', x: '' }); save(); render(); var inp = list.querySelectorAll('textarea'); if (inp.length) { try { inp[inp.length - 1].focus(); } catch (e) {} } });
+    add.addEventListener('click', function () { data.push({ h: '', x: '' }); render(); save(); var inp = list.querySelectorAll('textarea'); if (inp.length) { try { inp[inp.length - 1].focus(); } catch (e) {} } });
     card.appendChild(add);
     anchor.parentNode.insertBefore(card, anchor.nextSibling); render();
     var ln = 1; try { ln = (+localStorage.getItem('kb_launch_n') || 0) + 1; localStorage.setItem('kb_launch_n', String(ln)); } catch (e) {}
@@ -1395,7 +1399,7 @@
     var heard = '', isR = false;
     try { isR = String(url).indexOf('generativelanguage.googleapis.com') >= 0 && init && typeof init.body === 'string' && init.body.indexOf('TASK:ROUTER') >= 0; if (isR) heard = userText(init.body); } catch (e) { isR = false; }
     if (isR && heard && !MOVE.test(asc(heard))) {
-      data = load().length ? load() : data;
+      syncData();
       var ent0 = match(heard);
       if (ent0 && READ_AS_WRITTEN) {        // İLK NÖVBƏDƏ mətn bazası: dəqiq uyğunluq varsa Gemini router-ə heç getmir, mətn dərhal (limitsiz, əlavə söz olmadan) oxunur
         var rr = { heard: heard, called: true, intent: 'ask', drive: null, amount: null, unit: null, continuous: false, name: null, target: null, target_en: null, old: null, kind: null, question: null, answer: String(ent0.x).replace(/[ \t]+/g, ' ').trim(), steps: null, goal: null };
@@ -1404,7 +1408,7 @@
     }
     var p = of.apply(this, arguments);
     if (!isR || !heard || MOVE.test(asc(heard))) return p;
-    data = load().length ? load() : data;
+    syncData();
     var ent = match(heard), cands = ent ? null : candidates(heard); if (!ent && !cands.length) return p;
     return p.then(function (resp) {
       if (!resp || !resp.ok) return resp;
@@ -1443,7 +1447,7 @@
     if (!isT) return of2.apply(this, arguments);
     var args = arguments;
     try {
-      data = load().length ? load() : data;
+      syncData();
       var hint = vocabHint();
       if (hint) { var jb = JSON.parse(init.body), tx = jb.contents[0].parts[0].text; if (tx.indexOf('Reply ONLY JSON') >= 0) { jb.contents[0].parts[0].text = tx.replace('Reply ONLY JSON', hint + 'Reply ONLY JSON'); var i2 = {}; for (var k in init) i2[k] = init[k]; i2.body = JSON.stringify(jb); args = [url, i2]; } }
     } catch (e) { args = arguments; }
@@ -1578,6 +1582,12 @@
     cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height); cb(cv.toDataURL('image/jpeg', 0.8));
   }
   // 2026-12-02: şəkil əyri çıxırdı → «sola 90°» (saat əqrəbinin əksinə). Kamera ilə çəkilən şəkil avtomatik, qalan şəkillər «↺ Sola 90°» düyməsi ilə. Piksellər özü çevrilir (robota göndərilən şəkil də düz olur).
+  // 2026-12-02 (2): CANLI kamera önizləməsi telefonun duruşuna görə dönür: ekran 90° sağa olanda önizləmə 90° SOLA (-90°); telefon 180° çevriləndə (ekran -90°) önizləmə də 180° çevrilir (+90°). Düstur: önizləmə = ekranın bucağı + 180°. Çəkilən şəkil (güzgüsüz) əks bucaqla çevrilir ki, saxlanan şəkil düz olsun.
+  function uiAng() { var c = document.documentElement.classList; return c.contains('rot90') ? 90 : c.contains('rot270') ? -90 : c.contains('rot180') ? 180 : 0; }
+  function prevRot() { var r = (uiAng() + 180) % 360; if (r > 180) r -= 360; if (r <= -180) r += 360; return r; }
+  function rotDeg(url, deg, cb) {
+    var im = new Image(); im.onload = function () { var w = im.naturalWidth, h = im.naturalHeight, sw = Math.abs(deg % 180) === 90, cv = document.createElement('canvas'); cv.width = sw ? h : w; cv.height = sw ? w : h; var c = cv.getContext('2d'); c.translate(cv.width / 2, cv.height / 2); c.rotate(deg * Math.PI / 180); c.drawImage(im, -w / 2, -h / 2); cb(cv.toDataURL('image/jpeg', 0.8)); }; im.onerror = function () { cb(url); }; im.src = url;
+  }
   function rotLeft(url, cb) {
     var im = new Image(); im.onload = function () { var cv = document.createElement('canvas'); cv.width = im.naturalHeight; cv.height = im.naturalWidth; var c = cv.getContext('2d'); c.translate(0, im.naturalWidth); c.rotate(-Math.PI / 2); c.drawImage(im, 0, 0); cb(cv.toDataURL('image/jpeg', 0.8)); }; im.onerror = function () { cb(url); }; im.src = url;
   }
@@ -1595,17 +1605,26 @@
   function capture(i) {                                     // ön kamera, tam ekran önizləmə, «📸 Çək»
     pick = i; var stream = null;
     var ov = mk('div', 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483000;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:12px');
-    var v = document.createElement('video'); v.setAttribute('playsinline', ''); v.muted = true; v.autoplay = true; v.style.cssText = 'max-width:100%;max-height:65%;transform:scaleX(-1);background:#111;border-radius:12px';
+    var v = document.createElement('video'); v.setAttribute('playsinline', ''); v.muted = true; v.autoplay = true; v.style.cssText = 'position:absolute;left:50%;top:50%;background:#111;border-radius:12px';
+    var vwrap = mk('div', 'position:relative;flex:0 0 auto;width:200px;height:150px');
     var msg = mk('div', 'color:#fff;font-size:14px;text-align:center', 'Ön kamera açılır...');
     var row = mk('div', 'display:flex;gap:12px');
     var shoot = mk('button', 'padding:14px 22px;font-size:16px;font-weight:700;background:#22c55e;color:#052e16', '📸 Çək'); shoot.type = 'button';
     var cancel = mk('button', 'padding:14px 22px;font-size:16px;background:#475569;color:#fff', '✖ Ləğv'); cancel.type = 'button';
-    row.appendChild(shoot); row.appendChild(cancel); ov.appendChild(v); ov.appendChild(msg); ov.appendChild(row); document.body.appendChild(ov);
-    function close() { try { if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} try { document.body.removeChild(ov); } catch (e) {} }
+    row.appendChild(shoot); row.appendChild(cancel); vwrap.appendChild(v); ov.appendChild(vwrap); ov.appendChild(msg); ov.appendChild(row); document.body.appendChild(ov);
+    function layout() {
+      var R = prevRot(), sw = Math.abs(R % 180) === 90, vw0 = v.videoWidth || 640, vh0 = v.videoHeight || 480, W = window.innerWidth || 360, H = window.innerHeight || 640;
+      var w0 = sw ? vh0 : vw0, h0 = sw ? vw0 : vh0, sc = Math.min((W - 24) / w0, (H * 0.62) / h0, 1.5);
+      vwrap.style.width = Math.round(w0 * sc) + 'px'; vwrap.style.height = Math.round(h0 * sc) + 'px';
+      v.style.width = Math.round(vw0 * sc) + 'px'; v.style.height = Math.round(vh0 * sc) + 'px';
+      v.style.transform = 'translate(-50%,-50%) rotate(' + R + 'deg) scaleX(-1)';
+    }
+    var lyT = setInterval(layout, 300); v.addEventListener('loadedmetadata', layout); layout();
+    function close() { clearInterval(lyT); try { if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} try { document.body.removeChild(ov); } catch (e) {} }
     cancel.addEventListener('click', close);
     shoot.addEventListener('click', function () {
       if (!v.videoWidth) { msg.textContent = 'Kameradan kadr hələ gəlmir, bir az gözləyin'; return; }
-      shrink(v, v.videoWidth, v.videoHeight, function (d) { close(); rotLeft(d, function (r) { setImg(i, r); }); });
+      shrink(v, v.videoWidth, v.videoHeight, function (d) { close(); rotDeg(d, -prevRot(), function (r) { setImg(i, r); }); });
     });
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { close(); camIn.click(); return; }
     navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }).then(function (s) {
