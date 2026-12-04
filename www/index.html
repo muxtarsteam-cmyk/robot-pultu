@@ -3509,6 +3509,8 @@
   // Dayanma anı bucaq sürətinə görə əvvəlcədən hesablanır (əyləc gecikməsi). Geri düzəliş, təkrar cəhd, öyrənmə və avtomatik sürət dəyişmə YOXDUR.
   // 2026-11-20 (2) [istifadəçi icazəsi ilə]: bütün dönmələr (45°, 90°, 180° daxil) EYNİ qayda ilə: 1) sürətli dönmə, hədəfdən ~5-7° əvvəl dayan (dayanma bucağı canlı sürətə görə hesablanır),
   // 2) oradan yavaş impulslarla hədəfə çat (±1° qəbul), 3) hədəfi keçibsə: >2,5° aşıbsa bir sürətli geri qayıtma, sonra yenə irəli yavaş; ≤2,5° aşıbsa ən çox 1 geri impuls, sonra DAYAN (yerində fırlanma yoxdur).
+  // 2026-12-04 [istifadəçi icazəsi ilə]: «sağa/sola/geriyə dön» (90°/180°) zamanı giroskop az tərpənəndə və ya dayananda («robot dönmür») əmr ARTIQ DAYANDIRILMIR: motorlar işlək qalır (hər 120 ms əmr təkrarlanır, 100% sürət), robot yerindən qopub dönənə qədər. Yalnız 15 san (STALL_MS) ərzində heç 0,4° tərpənməyibsə dayanır. Hədəf bucağa (±bir neçə dərəcə) çatanda öz-özünə dayanır; geri düzəliş yoxdur (dəyişməyib).
+  var STALL_MS = 15000;
   var TURN_LAT = 0.13;                                                                       // əmrin robota çatma + motorun dayanma gecikməsi (san)
 
   // ---- KİÇİK DÖNMƏ (≤10°): İMPULS rejimi. Robot qısa, güclü impulslarla dönür: hər impuls arasında dayanıb giroskopla ölçür, hədəfi keçibsə əks impuls verir. ----
@@ -3636,7 +3638,7 @@
     deg = Math.max(fixDepth ? 0.5 : 1, Math.min(360, +deg || 90));
     if (!fixDepth && deg !== 90 && deg !== 180) { await gyroPulseTurn(dir, deg); return; }                // 2026-11-20 (3): «sağa/sola dön» (90°) və «geriyə dön» (180°) = BİR dəfəyə kəsilməz dönmə, sonda xırda impuls/düzəliş YOXDUR. Digər bucaqlar (43°, 27°...): sürətli + hədəfdən ~5° əvvəl dayan + yavaş çat.
     var hy = axisHeading(gy.alpha, gy.beta, gy.gamma, 'y'), hz = axisHeading(gy.alpha, gy.beta, gy.gamma, 'z'), axis = pickAxis(hy, hz);
-    var cmd = slowCmd(dir), maxMs = Math.max(8000, deg * 200 + 5000);
+    var cmd = slowCmd(dir), maxMs = Math.max(8000, deg * 200 + 5000, STALL_MS + 10000 + deg * 60);
     var small = deg <= 40, pct = small ? 50 : 100, errAfter = null, pctCap = 100, lastEsc = 0;   // >40° (sağa/sola/geriyə dön, 45°...): 100% sürət. 1°–40°: 50%-dən başla, tərpənməsə 1%-1% qaldır (100%-ə qədər, əl çəkmədən)
     if (small) maxMs = 60000;
     var cur = gt = { dir: dir, sign: dir === 'R' ? 1 : -1, target: deg, cum: 0, cumO: 0, cumR: 0, rateOk: (Date.now() - gy.rateAt) < 500, rateChecked: false,
@@ -3655,7 +3657,7 @@
           if (now - t0 > maxMs) throw new Error('Dönmə vaxtı bitdi (' + f1(cur.cum) + '° / ' + deg + '°), robot dayandırıldı');
           if (gyAge() > 1500 && now - t0 > 2500) throw new Error('Giroskopdan məlumat gəlmir, robot dayandırıldı');
           if (cur.cum <= -8 && now - t0 > 400) throw new Error('Robot əks tərəfə dönür. Ayarlarda «Dönmə istiqaməti tərsdir» xanasını dəyişin');
-          if (!small && now - cur.progAt > 1500) throw new Error('Robot dönmür. Dönmə sürəti şkalasını artırın');                    // kiçik bucaqda bu xəta YOXDUR: sürəti artırmağa davam edir (yalnız 60 san limiti və Stop düyməsi)
+          if (!small && now - cur.progAt > STALL_MS) throw new Error('Robot ' + Math.round(STALL_MS / 1000) + ' saniyə tərpənmədi (batareya zəif ola bilər), robot dayandırıldı');                    // kiçik bucaqda bu xəta YOXDUR: sürəti artırmağa davam edir (yalnız 60 san limiti və Stop düyməsi)
           if (small && !cur.done && now - cur.progAt > 300 && now - lastEsc >= 80 && pct < pctCap) {            // 300 ms-də 0,4° tərpənməyibsə (ağırdır): sürəti 1% artır (hər 80 ms), tərpənənə qədər
             pct = Math.min(pctCap, pct + 1); lastEsc = now; send('P' + pctToPwm(pct) + '\n');
           }
@@ -3674,7 +3676,7 @@
       if (nOs >= 4) { note('Dəqiqləşdirmə dayandı (sağa-sola əsmə), qalan fərq ' + f1(errAfter) + '°'); if (!fixDepth) gyLock = null; return; }
       chk(); note('Dəqiqləşdirirəm: ' + f1(errAfter) + '° ' + (errAfter > 0 ? 'çatmır' : 'artıqdır'));
       try { await gyroTurn(errAfter > 0 ? dir : (dir === 'R' ? 'L' : 'R'), Math.abs(errAfter), fixDepth + 1, nOs); }
-      catch (e) { if (e && /dönmür|vaxtı bitdi|əks tərəfə/.test(String(e.message))) note('Dəqiqləşdirmə alınmadı, əsas dönmə qalır: ' + e.message); else throw e; }   // dəqiqləşdirmə uğursuz olsa əmri xətaya salmır
+      catch (e) { if (e && /dönmür|tərpənmədi|vaxtı bitdi|əks tərəfə/.test(String(e.message))) note('Dəqiqləşdirmə alınmadı, əsas dönmə qalır: ' + e.message); else throw e; }   // dəqiqləşdirmə uğursuz olsa əmri xətaya salmır
     }
     if (!fixDepth) gyLock = null;
   }
