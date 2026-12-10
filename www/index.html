@@ -2749,6 +2749,7 @@
   // =====================================================================
   // Köhnə model yeni açarlara bağlıdır (404). Sıra ilə işləyəni tapır və yadda saxlayır.
   var MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-lite-latest'];
+  var modelCool = {};                    // model → vaxt (ms): limiti bitmiş model o vaxta qədər təkrar yoxlanmır
 
   // Ziko-nun xarakteri (system instruction)
   function persona() {
@@ -2814,7 +2815,7 @@
   function resetApiState() {
     quotaUntil = 0; sset('quota_until', 0); isRateLimited = false; limitSpoken = false; minuteHits = [];
     dayRec = { day: pacificDay(), n: 0 }; sset('api_day', JSON.stringify(dayRec));
-    lastApiAt = 0;
+    lastApiAt = 0; modelCool = {};
     goodModel = ''; try { localStorage.removeItem('gemini_model'); } catch (e) {}
     limUpdate(); micUpdate(); if (voiceOn) updateVoiceBtn('idle');
   }
@@ -2824,7 +2825,7 @@
     b.style.color = left > 0 ? 'var(--ok)' : working ? 'var(--warn)' : 'var(--muted)';
   }, 500);
   setInterval(limUpdate, 1000);
-  $('limReset').addEventListener('click', function () { quotaUntil = 0; minuteHits = []; dayRec = { day: pacificDay(), n: 0 }; sset('api_day', JSON.stringify(dayRec)); sset('quota_until', 0); limitSpoken = false; limUpdate(); micUpdate(); note('Limit sayğacı sıfırlandı'); });
+  $('limReset').addEventListener('click', function () { quotaUntil = 0; modelCool = {}; minuteHits = []; dayRec = { day: pacificDay(), n: 0 }; sset('api_day', JSON.stringify(dayRec)); sset('quota_until', 0); limitSpoken = false; limUpdate(); micUpdate(); note('Limit sayğacı sıfırlandı'); });
 
   function updateApiInfo() { $('apiInfo').textContent = 'Sorğu: ' + apiStats.calls + ' (şəkilli: ' + apiStats.img + ') · Yerli cavab: ' + apiStats.saved + ' · Atılan: ' + apiStats.skipped + ' · Yerli əmr: ' + apiStats.local; }
   function apiThrottle() {                                   // ardıcıl sorğular arasında minimum pauza
@@ -2838,8 +2839,12 @@
     if (isRateLimited || Date.now() < quotaUntil) { apiStats.skipped++; updateApiInfo(); throw new Error('Gemini limiti dolub. Bərpa: ' + fmtWait((quotaUntil - Date.now()) / 1000)); }
     if (!opts.fast) await apiThrottle();
     apiStats.calls++; if (hasImage(parts)) apiStats.img++; updateApiInfo();
-    var list = goodModel ? [goodModel].concat(MODELS.filter(function (m) { return m !== goodModel; }).slice(0, 0)) : MODELS.slice(), lastStatus = 0, retry429 = 0, noJson = false, aborts = 0;
-    if (opts.pref) list = [opts.pref].concat(list.filter(function (m) { return m !== opts.pref; }));     // dəqiq anlama üçün güclü model birinci
+    var now0 = Date.now();
+    var pool = goodModel ? [goodModel].concat(MODELS.filter(function (m) { return m !== goodModel; })) : MODELS.slice();
+    if (opts.pref) pool = [opts.pref].concat(pool.filter(function (m) { return m !== opts.pref; }));     // dəqiq anlama üçün güclü model birinci
+    var list = pool.filter(function (m) { return !(modelCool[m] && now0 < modelCool[m]); });            // limiti bitmiş modeli təkrar yoxlamırıq (sürət + düzgün limit)
+    if (!list.length) list = pool.slice();                                                              // hamısı soyuyubsa, yenə bir dəfə yoxla
+    var lastStatus = 0, retry429 = 0, noJson = false, aborts = 0;
     for (var i = 0; i < list.length; i++) {
       var body = { contents: [{ parts: parts }], generationConfig: { temperature: opts.temp == null ? 0 : opts.temp, maxOutputTokens: opts.maxTokens || 350 } };
       if (opts.fast && thinkOk !== '0' && !body.generationConfig.thinkingConfig) body.generationConfig.thinkingConfig = { thinkingBudget: 0 };   // düşünmə vaxtını sıfırla: daha sürətli cavab
@@ -2847,7 +2852,6 @@
       if (opts.json && !noJson) body.generationConfig.responseMimeType = 'application/json';
       if (opts.search) body.tools = [{ google_search: {} }];                       // 2026-11-20: bilik sualları üçün Google axtarışı (grounding)
       var r;
-      recordCall();
       var ac = new AbortController(), tm = setTimeout(function () { ac.abort(); }, opts.timeout || 30000);
       try { r = await fetch(gUrl(list[i]), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ac.signal }); }
       catch (e) {
@@ -2857,18 +2861,22 @@
       finally { clearTimeout(tm); }
       lastStatus = r.status;
       if (r.ok) {
+        recordCall();                                                         // yalnız REAL (uğurlu) sorğu gündəlik sayğaca yazılır
         if (goodModel !== list[i] && !(opts.pref && list[i] === opts.pref)) { goodModel = list[i]; sset('gemini_model', goodModel); updateMode(); }
         return gText(await r.json());
       }
       if (r.status === 400 && opts.search) { opts.search = false; i--; continue; }   // bu model Google axtarışını dəstəkləmir: eyni modeldə axtarışsız təkrar
       if (r.status === 404 || r.status === 503) continue;                       // model yoxdur / məşğuldur
-      if (r.status === 429 && opts.pref && list[i] === opts.pref && i < list.length - 1) continue;   // güclü modelin limiti dolub: ümumi limit elan etmədən sadə modelə keç
       if (r.status === 429) {
         var bt = ''; try { bt = await r.text(); } catch (e) {}
         var rd = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(bt), waitS = rd ? Math.ceil(+rd[1]) : 0;
-        if (/PerDay|per day|daily/i.test(bt)) { waitS = Math.max(waitS, secsToPacificMidnight()); if (dayRec.n >= 5) { rpdLimit = dayRec.n; sset('rpd_limit', rpdLimit); try { $('rpdLimit').value = rpdLimit; } catch (e) {} } }      // gündəlik limit: gecə yarısına qədər (Pasifik vaxtı)
+        var daily = /PerDay|per day|daily/i.test(bt);
+        if (daily) waitS = Math.max(waitS, secsToPacificMidnight());             // gündəlik limit: gecə yarısına qədər (Pasifik vaxtı)
         if (!waitS) waitS = 60;
+        modelCool[list[i]] = Date.now() + (daily ? waitS * 1000 : Math.min(waitS, 120) * 1000);   // bu modeli müddətlik keç
+        if (i < list.length - 1) continue;                                      // başqa model varsa, əvvəlcə onu yoxla: ümumi limit elan etmə
         if (retry429 < 1 && waitS <= 5) { retry429++; await sleep(waitS * 1000); i--; continue; }
+        if (daily && dayRec.n >= 5) { rpdLimit = dayRec.n; sset('rpd_limit', rpdLimit); try { $('rpdLimit').value = rpdLimit; } catch (e) {} }
         setRateLimit(waitS * 1000 + 1000);
         throw new Error('Gemini limiti doldu. Təxmini bərpa: ' + fmtWait(waitS));
       }
@@ -2877,7 +2885,7 @@
       throw new Error(r.status === 400 || r.status === 403 ? 'API açarı səhvdir və ya icazəsi yoxdur (' + r.status + ')'
                     : r.status === 429 ? 'Gemini limiti dolub, bir az gözləyin (429)' : 'Gemini xətası (' + r.status + ')');
     }
-    if (goodModel) { goodModel = ''; try { localStorage.removeItem('gemini_model'); } catch (e) {} return gemini(parts, opts); }
+    if (goodModel) { goodModel = ''; try { localStorage.removeItem('gemini_model'); } catch (e) {} }   // növbəti sorğuda model yenidən seçilsin (təkrar sorğu YOX)
     throw new Error('Heç bir Gemini modeli cavab vermədi (' + lastStatus + '). Açarı yoxlayın.');
   }
   function parseJSON(t) {
