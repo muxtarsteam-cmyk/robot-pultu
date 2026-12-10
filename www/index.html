@@ -1373,6 +1373,7 @@
       var lines = cands.map(function (e, i) { return (i + 1) + ') ' + titlesOf(e).join(' / ') + ' | ' + String(e.x).replace(/\s+/g, ' ').slice(0, 160); });
       var prompt = 'Aşağıda istifadəçinin mətn bazasındakı qeydlər var (başlıq / başqa suallar | mətnin əvvəli). İstifadəçinin sualı hansı qeydin mətni ilə cavablandırıla bilər? Səs tanıma səhv edə bilər: adlar və sözlər fərqli yazıla, söz sırası dəyişə bilər. Sual bu qeydlərə aid deyilsə 0 yaz. YALNIZ bir rəqəm yaz.\n' + lines.join('\n') + '\nSual: "' + String(heard).replace(/"/g, "'") + '"';
       var ac = (typeof AbortController !== 'undefined') ? new AbortController() : null, tm = setTimeout(function () { try { if (ac) ac.abort(); } catch (x) {} }, 7000);
+      try { window.recordCallExt && window.recordCallExt(); } catch (x) {}      // sayğaca düşsün
       var r = await of(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: gc }), signal: ac ? ac.signal : undefined });
       clearTimeout(tm); if (!r.ok) return null;
       var j = await r.json(), out = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map(function (p) { return p.text || ''; }).join(''), m = /\d+/.exec(out), n = m ? parseInt(m[0], 10) : 0;
@@ -2749,7 +2750,6 @@
   // =====================================================================
   // Köhnə model yeni açarlara bağlıdır (404). Sıra ilə işləyəni tapır və yadda saxlayır.
   var MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-lite-latest'];
-  var modelCool = {};                    // model → vaxt (ms): limiti bitmiş model o vaxta qədər təkrar yoxlanmır
 
   // Ziko-nun xarakteri (system instruction)
   function persona() {
@@ -2815,7 +2815,7 @@
   function resetApiState() {
     quotaUntil = 0; sset('quota_until', 0); isRateLimited = false; limitSpoken = false; minuteHits = [];
     dayRec = { day: pacificDay(), n: 0 }; sset('api_day', JSON.stringify(dayRec));
-    lastApiAt = 0; modelCool = {};
+    lastApiAt = 0;
     goodModel = ''; try { localStorage.removeItem('gemini_model'); } catch (e) {}
     limUpdate(); micUpdate(); if (voiceOn) updateVoiceBtn('idle');
   }
@@ -2825,7 +2825,7 @@
     b.style.color = left > 0 ? 'var(--ok)' : working ? 'var(--warn)' : 'var(--muted)';
   }, 500);
   setInterval(limUpdate, 1000);
-  $('limReset').addEventListener('click', function () { quotaUntil = 0; modelCool = {}; minuteHits = []; dayRec = { day: pacificDay(), n: 0 }; sset('api_day', JSON.stringify(dayRec)); sset('quota_until', 0); limitSpoken = false; limUpdate(); micUpdate(); note('Limit sayğacı sıfırlandı'); });
+  $('limReset').addEventListener('click', function () { quotaUntil = 0; minuteHits = []; dayRec = { day: pacificDay(), n: 0 }; sset('api_day', JSON.stringify(dayRec)); sset('quota_until', 0); limitSpoken = false; limUpdate(); micUpdate(); note('Limit sayğacı sıfırlandı'); });
 
   function updateApiInfo() { $('apiInfo').textContent = 'Sorğu: ' + apiStats.calls + ' (şəkilli: ' + apiStats.img + ') · Yerli cavab: ' + apiStats.saved + ' · Atılan: ' + apiStats.skipped + ' · Yerli əmr: ' + apiStats.local; }
   function apiThrottle() {                                   // ardıcıl sorğular arasında minimum pauza
@@ -2833,18 +2833,23 @@
     apiChain = p.catch(function () {}); return p;
   }
   function hasImage(parts) { for (var i = 0; i < parts.length; i++) if (parts[i].inline_data && /^image/.test(parts[i].inline_data.mime_type)) return true; return false; }
+  var prefCool = {}; try { prefCool = JSON.parse(sget('pref_cool', '{}')) || {}; } catch (e) { prefCool = {}; }      // 2026-12-11: güclü model yavaş/limitli olanda bir müddət atlanır: hər səs 2 sorğu yemir
+  function prefCoolSet(m, ms) { prefCool[m] = Date.now() + ms; try { sset('pref_cool', JSON.stringify(prefCool)); } catch (e) {} }
+  window.recordCallExt = function () { try { recordCall(); } catch (e) {} };                  // mətn bazasının sorğusu da sayğaca düşsün
   async function gemini(parts, opts) {
     opts = opts || {};
     if (!apiKey) throw new Error('Gemini açarı yoxdur');
     if (isRateLimited || Date.now() < quotaUntil) { apiStats.skipped++; updateApiInfo(); throw new Error('Gemini limiti dolub. Bərpa: ' + fmtWait((quotaUntil - Date.now()) / 1000)); }
     if (!opts.fast) await apiThrottle();
     apiStats.calls++; if (hasImage(parts)) apiStats.img++; updateApiInfo();
-    var now0 = Date.now();
-    var pool = goodModel ? [goodModel].concat(MODELS.filter(function (m) { return m !== goodModel; })) : MODELS.slice();
-    if (opts.pref) pool = [opts.pref].concat(pool.filter(function (m) { return m !== opts.pref; }));     // dəqiq anlama üçün güclü model birinci
-    var list = pool.filter(function (m) { return !(modelCool[m] && now0 < modelCool[m]); });            // limiti bitmiş modeli təkrar yoxlamırıq (sürət + düzgün limit)
-    if (!list.length) list = pool.slice();                                                              // hamısı soyuyubsa, yenə bir dəfə yoxla
-    var lastStatus = 0, retry429 = 0, noJson = false, aborts = 0;
+    var list = goodModel ? [goodModel].concat(MODELS.filter(function (m) { return m !== goodModel; }).slice(0, 0)) : MODELS.slice(), lastStatus = 0, retry429 = 0, noJson = false, aborts = 0;
+    if (opts.pref) {
+      if ((prefCool[opts.pref] || 0) > Date.now()) {                                                    // güclü model hələ dincəlir: birbaşa sadə modelə
+        list = list.filter(function (m) { return m !== opts.pref; });
+        if (!list.length) list = MODELS.filter(function (m) { return m !== opts.pref; });
+        if (!list.length) list = [opts.pref];
+      } else list = [opts.pref].concat(list.filter(function (m) { return m !== opts.pref; }));     // dəqiq anlama üçün güclü model birinci
+    }
     for (var i = 0; i < list.length; i++) {
       var body = { contents: [{ parts: parts }], generationConfig: { temperature: opts.temp == null ? 0 : opts.temp, maxOutputTokens: opts.maxTokens || 350 } };
       if (opts.fast && thinkOk !== '0' && !body.generationConfig.thinkingConfig) body.generationConfig.thinkingConfig = { thinkingBudget: 0 };   // düşünmə vaxtını sıfırla: daha sürətli cavab
@@ -2852,31 +2857,34 @@
       if (opts.json && !noJson) body.generationConfig.responseMimeType = 'application/json';
       if (opts.search) body.tools = [{ google_search: {} }];                       // 2026-11-20: bilik sualları üçün Google axtarışı (grounding)
       var r;
+      recordCall();
       var ac = new AbortController(), tm = setTimeout(function () { ac.abort(); }, opts.timeout || 30000);
       try { r = await fetch(gUrl(list[i]), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ac.signal }); }
       catch (e) {
+        if (e && e.name === 'AbortError' && opts.pref && list[i] === opts.pref) prefCoolSet(opts.pref, 45000);   // güclü model gec cavab verdi: 45 san atlanır
         if (e && e.name === 'AbortError' && opts.fast && i < list.length - 1 && ++aborts < 2) continue;      // gec cavab: dərhal başqa model
         throw new Error(e && e.name === 'AbortError' ? 'Gemini gec cavab verdi, yenidən cəhd edin' : 'Şəbəkə xətası. İnternet var?');
       }
       finally { clearTimeout(tm); }
       lastStatus = r.status;
       if (r.ok) {
-        recordCall();                                                         // yalnız REAL (uğurlu) sorğu gündəlik sayğaca yazılır
         if (goodModel !== list[i] && !(opts.pref && list[i] === opts.pref)) { goodModel = list[i]; sset('gemini_model', goodModel); updateMode(); }
         return gText(await r.json());
       }
       if (r.status === 400 && opts.search) { opts.search = false; i--; continue; }   // bu model Google axtarışını dəstəkləmir: eyni modeldə axtarışsız təkrar
-      if (r.status === 404 || r.status === 503) continue;                       // model yoxdur / məşğuldur
+      if (r.status === 404 || r.status === 503) { if (opts.pref && list[i] === opts.pref) prefCoolSet(opts.pref, 60000); continue; }                       // model yoxdur / məşğuldur
+      if (r.status === 429 && opts.pref && list[i] === opts.pref && i < list.length - 1) {            // güclü modelin limiti dolub: ümumi limit elan etmədən sadə modelə keç, özünə isə bir müddət getmə
+        var pb = ''; try { pb = await r.text(); } catch (e) {}
+        var prd = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(pb), pw = prd ? Math.ceil(+prd[1]) : 60;
+        if (/PerDay|per day|daily/i.test(pb)) pw = secsToPacificMidnight();
+        prefCoolSet(opts.pref, Math.max(30, pw) * 1000); continue;
+      }
       if (r.status === 429) {
         var bt = ''; try { bt = await r.text(); } catch (e) {}
         var rd = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(bt), waitS = rd ? Math.ceil(+rd[1]) : 0;
-        var daily = /PerDay|per day|daily/i.test(bt);
-        if (daily) waitS = Math.max(waitS, secsToPacificMidnight());             // gündəlik limit: gecə yarısına qədər (Pasifik vaxtı)
+        if (/PerDay|per day|daily/i.test(bt)) { waitS = Math.max(waitS, secsToPacificMidnight()); if (dayRec.n >= 5) { rpdLimit = dayRec.n; sset('rpd_limit', rpdLimit); try { $('rpdLimit').value = rpdLimit; } catch (e) {} } }      // gündəlik limit: gecə yarısına qədər (Pasifik vaxtı)
         if (!waitS) waitS = 60;
-        modelCool[list[i]] = Date.now() + (daily ? waitS * 1000 : Math.min(waitS, 120) * 1000);   // bu modeli müddətlik keç
-        if (i < list.length - 1) continue;                                      // başqa model varsa, əvvəlcə onu yoxla: ümumi limit elan etmə
         if (retry429 < 1 && waitS <= 5) { retry429++; await sleep(waitS * 1000); i--; continue; }
-        if (daily && dayRec.n >= 5) { rpdLimit = dayRec.n; sset('rpd_limit', rpdLimit); try { $('rpdLimit').value = rpdLimit; } catch (e) {} }
         setRateLimit(waitS * 1000 + 1000);
         throw new Error('Gemini limiti doldu. Təxmini bərpa: ' + fmtWait(waitS));
       }
@@ -2885,7 +2893,7 @@
       throw new Error(r.status === 400 || r.status === 403 ? 'API açarı səhvdir və ya icazəsi yoxdur (' + r.status + ')'
                     : r.status === 429 ? 'Gemini limiti dolub, bir az gözləyin (429)' : 'Gemini xətası (' + r.status + ')');
     }
-    if (goodModel) { goodModel = ''; try { localStorage.removeItem('gemini_model'); } catch (e) {} }   // növbəti sorğuda model yenidən seçilsin (təkrar sorğu YOX)
+    if (goodModel) { goodModel = ''; try { localStorage.removeItem('gemini_model'); } catch (e) {} return gemini(parts, opts); }
     throw new Error('Heç bir Gemini modeli cavab vermədi (' + lastStatus + '). Açarı yoxlayın.');
   }
   function parseJSON(t) {
@@ -4697,7 +4705,7 @@
       '- If there is no clear human speech output {"text":"","confidence":0}.\n' +
       '- "confidence" is a number from 0 to 1: how sure you are that every word is exactly right (below 0.5 if any part was muffled, cut off or guessed).\n' +
       'Reply ONLY JSON: {"text":"...","confidence":0.0-1.0}';
-    var t = await gemini([{ text: p }, audioPart(b64)], { json: true, maxTokens: 120, nosys: true, temp: 0, fast: true, timeout: 6000, pref: VS.acc === 'hi' ? 'gemini-3.5-flash' : '' });
+    var t = await gemini([{ text: p }, audioPart(b64)], { json: true, maxTokens: 120, nosys: true, temp: 0, fast: true, timeout: 8000, pref: VS.acc === 'hi' ? 'gemini-3.5-flash' : '' });
     var r = parseJSON(t) || {};
     var text = String(r.text == null ? '' : r.text).trim();
     var cf = parseFloat(r.confidence), needDir = /\b(sag|saga|sol|sola)\b/.test(norm(text)); return { text: text, clear: isNaN(cf) ? true : cf >= (needDir ? 0.7 : 0.5) };   // sağ/sol sözündə səhv bahalıdır: daha yüksək əminlik
@@ -4737,9 +4745,25 @@
   // ║ 🟡 SƏS · səs yönləndirmə (routeAudio)
   // ║ 🔒 QIFILLI [Səs qəbulu və tanıma]: bu hissəyə toxunma. Dəyişmək lazımdırsa əvvəlcə istifadəçidən icazə al.
   // ╟──────────────────────────────────────────────────────────────────
+  var COMBO_ON = sget('combo', '1') !== '0', COMBO_MS = +sget('combo_ms', 1100);      // 2026-12-11: sessiya aktivdirsə və ya cümlə uzundursa səsi yazma + yönləndirmə BİR sorğuda. Söndürmək: localStorage combo = 0
+  async function transcribeRoute(b64, active) {
+    var vocab = 'irəli, geri, sağa, sola, dön, get, gəl, dayan, dərəcə, santimetr, metr, saniyə, qapı, yaxınlaş, nağıl, bax, oxu, Bluetooth, qoşul, bağlan, ayrıl, çıx' + (robotName ? ', ' + robotName : '');
+    var p = routerPrompt(active, false) +
+      '\nTRANSCRIPT RULES: the JSON field \"heard\" MUST be the EXACT words spoken, word for word, in the order spoken. Do NOT add, complete, correct, translate or guess any word, do NOT answer inside \"heard\". Write numbers as digits. If there is no clear human speech use \"heard\":\"\" and intent \"none\".\n' +
+      'Direction words sound alike: \"sağa/sağ\" = RIGHT (vowels a-ğ-a), \"sola/sol\" = LEFT (vowels o-l-a); \"irəli\" = forward, \"geri/geriyə\" = back. NEVER swap them.\n' +
+      'These words may appear (use one ONLY if really spoken): ' + vocab + '.\n' + (robotName ? 'If a spoken word sounds almost exactly like the robot name, write it as \"' + robotName + '\".\n' : '') +
+      'Also add the field \"confidence\" (0 to 1): how sure you are that every word in \"heard\" is exactly right (below 0.5 if muffled, cut off or guessed). Decide the intent ONLY from the exact words in \"heard\".';
+    var t = await gemini([{ text: p }, audioPart(b64)], { json: true, maxTokens: 900, fast: true, timeout: 10000, pref: VS.acc === 'hi' ? 'gemini-3.5-flash' : '' });
+    var r = parseJSON(t); if (!r) return null;
+    var text = String(r.heard == null ? '' : r.heard).trim(), cf = parseFloat(r.confidence), needDir = /\b(sag|saga|sol|sola)\b/.test(norm(text));
+    return { r: r, tr: { text: text, clear: isNaN(cf) ? true : cf >= (needDir ? 0.7 : 0.5) } };
+  }
   async function routeAudio(wav, meta) {
     var b64 = await blobToBase64(wav), active = Date.now() < activeUntil;
-    var tT0 = Date.now(), tr = await transcribeStrict(b64), text = tr.text; dbgWhy = 'Gemini ' + (Date.now() - tT0) + ' ms';
+    var tT0 = Date.now(), pre = null, tr = null;
+    if (COMBO_ON && (active || (meta && meta.voicedMs >= COMBO_MS))) { var cr = await transcribeRoute(b64, active); if (cr) { tr = cr.tr; pre = cr.r; } }       // bir sorğu: yazı + qərar
+    if (!tr) tr = await transcribeStrict(b64);
+    var text = tr.text; dbgWhy = 'Gemini ' + (Date.now() - tT0) + ' ms' + (pre ? ' (bir sorğu)' : '');
     if (!text || ((isJunk(text) || isEcho(text)) && !(isStopWord(text) && !stopIsEcho(text)))) { dbgWhy = 'Gemini boş/küy yazdı: "' + (text || '') + '"'; return; }
     var called = !!robotName && hasWake(text), stopWord = isStopWord(text);
     dbgWhy = 'Gemini yazdı (' + (Date.now() - tT0) + ' ms): "' + text + '" → ad ' + (called ? 'TAPILDI' : 'tapılmadı');
@@ -4755,8 +4779,9 @@
     var bv = btVoice(text); if (bv) { btVoiceExec(bv, text); return; }                      // Bluetooth əmri ad çəkmədən də işləyir
     var lc = localSimpleCommand(text);                                                                                                       // sadə hərəkət əmri (irəli, sağa 45 dərəcə dön...): Gemini-yə ikinci sorğu olmadan dərhal icra
     if (lc && (lc.drive === 'S' || called || active) && !(mission && lc.drive !== 'S')) { execLocal(lc, text); return; }
-    var t = await gemini([{ text: routerPrompt(active, true) + '\nUser said: ' + JSON.stringify(text) }], { json: true, maxTokens: 900, fast: true, timeout: 9000 });
-    var r = parseJSON(t); if (!r) return;
+    var r = pre;
+    if (!r) { var t = await gemini([{ text: routerPrompt(active, true) + '\nUser said: ' + JSON.stringify(text) }], { json: true, maxTokens: 900, fast: true, timeout: 9000 }); r = parseJSON(t); }
+    if (!r) return;
     r.heard = text;                                                                                                                         // ekranda göstərilən mətn = eşidilən dəqiq mətn
     await dispatch(r, { text: text, called: called, b64: b64, meta: meta });
   }
@@ -5189,11 +5214,13 @@
   // ║ 🟡 SƏS · nitq bitişi (finishUtterance)
   // ║ 🔒 QIFILLI [Səs qəbulu və tanıma]: bu hissəyə toxunma. Dəyişmək lazımdırsa əvvəlcə istifadəçidən icazə al.
   // ╟──────────────────────────────────────────────────────────────────
+  var IDLE_SNR = +sget('idle_snr', 3.5), IDLE_MS = +sget('idle_ms', 250);      // 2026-12-11: robot gözləmədə olanda zəif/uzaq səslər Gemini-yə getmir (limit qənaəti). Dəyişmək: localStorage idle_snr / idle_ms
   function finishUtterance() {
     var s = speech, meta = { voicedMs: voicedMs, snr: noise > 0 ? peakRms / noise : 99 }, dens = speechMs ? voicedMs / speechMs : 0, mo = Date.now() < motorRunUntil + 600;
     speaking = false; speech = []; silenceMs = 0; onsetN = 0;
     if (!s.length) return;
     if (meta.voicedMs < (mo ? 140 : 220) || dens < (mo ? 0.08 : 0.15) || meta.snr < (mo ? 1.8 : 2.5)) { dbgWhy = 'atıldı: nitq deyil (' + Math.round(meta.voicedMs) + ' ms, snr ' + meta.snr.toFixed(1) + ')'; apiStats.skipped++; updateApiInfo(); if (voiceOn && !isSpeaking) updateVoiceBtn(busy ? 'send' : 'idle'); return; }   // nitq deyil: tıqqıltı, küy, nəfəs
+    if (!(Date.now() < activeUntil) && !replyWaiter && !acting && !mission && !mo && (meta.snr < IDLE_SNR || meta.voicedMs < IDLE_MS)) { dbgWhy = 'atıldı: zəif/uzaq səs (' + Math.round(meta.voicedMs) + ' ms, snr ' + meta.snr.toFixed(1) + ')'; apiStats.skipped++; updateApiInfo(); if (voiceOn && !isSpeaking) updateVoiceBtn(busy ? 'send' : 'idle'); return; }   // gözləmə rejimi: yalnız aydın səs Gemini-yə gedir; hərəkət/əmr/sessiya zamanı bu süzgəc işləmir
     if (Date.now() < activeUntil && voiceOn && !isSpeaking) updateVoiceBtn('send');                  // əmr gözlənilirdi: ekran dərhal "emal edilir" göstərsin
     else if (voiceOn && !isSpeaking) updateVoiceBtn(busy ? 'send' : 'idle');
     handleUtterance(s, meta);
